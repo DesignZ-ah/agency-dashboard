@@ -58,22 +58,24 @@ jobs:
           node-version: 24
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          # Pinned: "latest" broke deploys when v3.5 began requiring --yes for
+          # hosted changes. Bump on purpose after reading the release notes.
+          version: 3.5.0
       - name: Configure function secrets
         run: |
           secrets=$(supabase secrets list --project-ref "$SUPABASE_PROJECT_REF")
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          supabase secrets set --project-ref "$SUPABASE_PROJECT_REF" \
+          supabase secrets set --yes --project-ref "$SUPABASE_PROJECT_REF" \
             "APP_URL=https://${owner}.github.io/${{ github.event.repository.name }}" \
             "REALTIME_API_KEY=$SUPABASE_PUBLISHABLE_KEY"
           # Generated once and kept: changing it would sign everyone out.
           if ! grep -q BETTER_AUTH_SECRET <<<"$secrets"; then
-            supabase secrets set --project-ref "$SUPABASE_PROJECT_REF" "BETTER_AUTH_SECRET=$(openssl rand -base64 48 | tr -d '\n')"
+            supabase secrets set --yes --project-ref "$SUPABASE_PROJECT_REF" "BETTER_AUTH_SECRET=$(openssl rand -base64 48 | tr -d '\n')"
           fi
       - name: Deploy the API
         run: |
           node scripts/prepare-edge.mjs
-          supabase functions deploy api --project-ref "$SUPABASE_PROJECT_REF" --no-verify-jwt
+          supabase functions deploy api --yes --project-ref "$SUPABASE_PROJECT_REF" --no-verify-jwt
 
   web:
     needs: check
