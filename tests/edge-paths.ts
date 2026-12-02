@@ -8,6 +8,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { createAuthClient } from 'better-auth/client';
+import { authBaseURL } from '../src/lib/authBase.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PORT = 8900 + Math.floor(Math.random() * 90);
@@ -35,6 +37,19 @@ try {
   for (let i = 0; i < 80; i++) {
     if (await fetch(`${API}/api/health`).then((r) => r.ok, () => false)) break;
     await new Promise((r) => setTimeout(r, 250));
+  }
+  console.log('Browser auth client addresses');
+  for (const [apiBase, origin, expected] of [
+    ['https://ref.supabase.co/functions/v1', 'https://afrid-coder.github.io', 'https://ref.supabase.co/functions/v1/api/auth/sign-up/email'],
+    ['', 'http://localhost:5173', 'http://localhost:5173/api/auth/sign-up/email'],
+  ]) {
+    let seen = '';
+    const client = createAuthClient({
+      baseURL: authBaseURL(apiBase, origin),
+      fetchOptions: { customFetchImpl: async (url) => { seen = String(url); return new Response('{}', { headers: { 'Content-Type': 'application/json' } }); } },
+    });
+    await client.signUp.email({ name: 'X', email: 'x@lumera.test', password: 'not-sent-anywhere-1' });
+    check(`sign-up goes to ${expected}`, seen === expected, seen);
   }
   console.log('Supabase-style paths');
   const messages = await (await fetch(API + '/api/dev/outbox')).json();

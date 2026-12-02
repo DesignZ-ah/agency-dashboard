@@ -3,10 +3,10 @@
 // → Supabase): the session is a bearer token kept by lib/api.ts.
 import { createAuthClient } from 'better-auth/client';
 import { API_BASE, CROSS_ORIGIN_API, sessionToken } from './api.ts';
+import { authBaseURL } from './authBase.ts';
 
 export const authClient = createAuthClient({
-  baseURL: API_BASE || window.location.origin,
-  basePath: '/api/auth',
+  baseURL: authBaseURL(API_BASE, window.location.origin),
   fetchOptions: CROSS_ORIGIN_API
     ? {
         // No cookies cross-site: the bearer token is the session.
