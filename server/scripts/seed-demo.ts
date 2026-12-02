@@ -16,6 +16,7 @@ import { createTask, updateTask, addComment, type Actor } from '../services/task
 import { createClient, createProject } from '../services/projects.ts';
 import { createEvent, type EventInput } from '../services/events.ts';
 import { createEntry } from '../services/profit.ts';
+import { createContact, createDeal, createInteraction, updateDeal } from '../services/crm.ts';
 import { addDays, addMonths, monthKey, todayIn, weekday } from '../../shared/dates.ts';
 
 if (isProd) {
@@ -75,7 +76,7 @@ async function main() {
   const harborClient = await createClient(actor('avery'), { name: 'Harbor Dental', contactName: 'Dr. Lena Ortiz', contactEmail: 'lena@harbor-dental.example', website: 'harbor-dental.example', status: 'active', notes: 'Two-location practice. Wants online booking and a warmer brand.' });
   const northwind = await createClient(actor('avery'), { name: 'Northwind Coffee Co.', contactName: 'Jonah Pike', contactEmail: 'jonah@northwind.example', website: 'northwind.example', status: 'active' });
   const juniper = await createClient(actor('avery'), { name: 'Juniper Legal', contactName: 'Priya Nair', contactEmail: 'priya@juniperlegal.example', status: 'active', notes: 'Monthly SEO retainer.' });
-  await createClient(actor('avery'), { name: 'Fieldstone Realty', contactName: 'Marcus Webb', status: 'lead', notes: 'Intro call went well — waiting on budget.' });
+  const fieldstone = await createClient(actor('avery'), { name: 'Fieldstone Realty', contactName: 'Marcus Webb', status: 'lead', notes: 'Intro call went well — waiting on budget.' });
 
   const harbor = await createProject(actor('avery'), TZ, { name: 'Harbor Dental website', clientId: harborClient.id, stage: 'design', status: 'active', leadId: ids.maya, startDate: d(-8), dueDate: d(30), color: 'teal', templates: ['discovery', 'design'], description: 'Redesign with online booking, service pages for both locations, and local SEO foundations.' });
   const nw = await createProject(actor('avery'), TZ, { name: 'Northwind Shopify relaunch', clientId: northwind.id, stage: 'development', status: 'active', leadId: ids.theo, startDate: d(-30), dueDate: d(10), color: 'amber', templates: [], description: 'Theme rebuild, subscription checkout and product photography refresh.' });
@@ -132,6 +133,23 @@ async function main() {
   const prev2 = addMonths(month, -2);
   await entry(14000, `${prev2}-10`, { clientId: juniper.id, projectId: seo.project.id, note: 'Monthly retainer margin' });
   await entry(22000, `${prev2}-21`, { clientId: northwind.id, projectId: nw.project.id, note: 'Deposit' });
+
+  // Sales pipeline: leads at every stage, a recent win and a loss, with logged calls and emails.
+  const ago = (days: number, hour = 10) => new Date(Date.now() - days * 86_400_000 - (12 - hour) * 3_600_000).toISOString();
+  await createContact(actor('avery'), fieldstone.id, { name: 'Erin Webb', role: 'Office manager', email: 'erin@fieldstone.example', phone: '(555) 010-2290' });
+  const fsDeal = (await createDeal(actor('avery'), { title: 'Website + voice receptionist', clientId: fieldstone.id, service: 'website', stage: 'proposal', valueCents: 240000, billing: 'one_time', source: 'referral', ownerId: ids.avery, nextStep: 'Call Marcus about the budget decision', followUpOn: today })).deal;
+  await createInteraction(actor('avery'), { clientId: fieldstone.id, dealId: fsDeal.id, kind: 'meeting', summary: 'Intro call. They lose weekend calls to voicemail and their site is five years old.', occurredAt: ago(9) });
+  await createInteraction(actor('avery'), { clientId: fieldstone.id, dealId: fsDeal.id, kind: 'email', summary: 'Sent the proposal: new site plus the receptionist plan.', occurredAt: ago(4, 15) });
+  const brightside = (await createDeal(actor('sam'), { title: 'Voice receptionist', newClientName: 'Brightside Plumbing', newContactName: 'Dana Ruiz', newContactPhone: '(555) 010-4471', service: 'receptionist', stage: 'new', valueCents: 9900, billing: 'monthly', source: 'website_audit', ownerId: ids.sam, nextStep: 'Call back about the free audit request', followUpOn: d(-1) })).deal;
+  await createInteraction(actor('sam'), { clientId: brightside.clientId, dealId: brightside.id, kind: 'note', summary: 'Requested a free website audit through the site form. Mentioned missing calls while on jobs.', occurredAt: ago(2, 9) });
+  const oakline = (await createDeal(actor('maya'), { title: 'Website redesign', newClientName: 'Oakline Fitness', newContactName: 'Jordan Hale', newContactEmail: 'jordan@oakline.example', service: 'website', stage: 'audit', valueCents: 180000, billing: 'one_time', source: 'outreach', ownerId: ids.maya, nextStep: 'Walk Jordan through the audit findings', followUpOn: d(2) })).deal;
+  await createInteraction(actor('maya'), { clientId: oakline.clientId, dealId: oakline.id, kind: 'email', summary: 'Sent the audit: slow mobile pages, no class booking, no reviews on the homepage.', occurredAt: ago(1, 14) });
+  const coastal = (await createDeal(actor('theo'), { title: 'Missed-call text-back', newClientName: 'Coastal Heating & Air', newContactName: 'Ray Ortiz', newContactPhone: '(555) 010-8832', service: 'text_back', stage: 'contacted', billing: 'monthly', source: 'referral', ownerId: ids.theo, nextStep: 'Offer the free audit', followUpOn: d(4) })).deal;
+  await createInteraction(actor('theo'), { clientId: coastal.clientId, dealId: coastal.id, kind: 'call', summary: 'Spoke with Ray. Busy season, interested but wants to see how the texts read first.', occurredAt: ago(3, 11) });
+  const harborDeal = (await createDeal(actor('avery'), { title: 'Website redesign', clientId: harborClient.id, service: 'website', stage: 'proposal', valueCents: 320000, billing: 'one_time', source: 'referral', ownerId: ids.avery })).deal;
+  await updateDeal(actor('avery'), harborDeal.id, harborDeal.version, { stage: 'won' });
+  const pinecrest = (await createDeal(actor('sam'), { title: 'Bakery website', newClientName: 'Pinecrest Bakery', service: 'website', stage: 'proposal', valueCents: 120000, billing: 'one_time', source: 'outreach', ownerId: ids.sam })).deal;
+  await updateDeal(actor('sam'), pinecrest.id, pinecrest.version, { stage: 'lost', lostReason: 'Went with a cheaper template site for now.' });
 
   await db.update(schema.notifications).set({ readAt: new Date() }).where(and(eq(schema.notifications.orgId, org.id)));
 

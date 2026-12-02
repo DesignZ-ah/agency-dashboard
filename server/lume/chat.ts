@@ -14,6 +14,7 @@ import { TOOLS, runTool, type LumeCtx } from './tools.ts';
 import { listActions } from './actions.ts';
 import { recordUsage } from './usage.ts';
 import { demoRespond } from './demo.ts';
+import { MODELS, chooseModel, ensureAvailable, modelErrorFor, type ModelChoice } from './models.ts';
 import { sanitizeTokens, tokensIn } from '../../shared/lumeText.ts';
 import type { LumeConversation, LumeConversationSummary, LumeMessage, LumeStreamEvent, RecordRef } from '../../shared/types.ts';
 
@@ -40,6 +41,7 @@ export const toMessage = (r: MessageRow): LumeMessage => {
     retrievedAt: m.retrievedAt ?? null,
     actionIds: m.actionIds ?? [],
     error: m.error ?? null,
+    model: r.model ?? null,
   };
 };
 
@@ -114,6 +116,11 @@ const STATUS_LABELS: Record<string, string> = {
   propose_update_task: 'Preparing the change',
   propose_create_event: 'Preparing an event',
   propose_task_list: 'Drafting a task list',
+  list_deals: 'Checking the pipeline',
+  get_client: 'Reading the client record',
+  propose_log_interaction: 'Preparing a log entry',
+  list_connections: 'Checking connected accounts',
+  read_connection: 'Reading a connected account',
 };
 
 export interface TurnInput {
@@ -123,9 +130,11 @@ export interface TurnInput {
   retryOf?: string;
   send: (e: LumeStreamEvent) => void;
   signal: AbortSignal;
+  /** One-message model choice from the Lume panel. */
+  model?: ModelChoice;
 }
 
-export async function runTurn({ ctx, message, conversationId, retryOf, send, signal }: TurnInput) {
+export async function runTurn({ ctx, message, conversationId, retryOf, send, signal, model: modelChoice }: TurnInput) {
   // Conversation and history.
   let convId = conversationId ?? null;
   if (convId) await ownedConversation(ctx.orgId, ctx.userId, convId);
@@ -159,7 +168,10 @@ export async function runTurn({ ctx, message, conversationId, retryOf, send, sig
 
   const messageId = randomUUID();
   const demo = lumeConfig.mode === 'demo';
-  send({ type: 'start', conversationId: convId, messageId, userMessageId, demo });
+  // Haiku unless this message asks for Sonnet; the next message starts over.
+  const choice = chooseModel(message, modelChoice);
+  const model = MODELS[choice];
+  send({ type: 'start', conversationId: convId, messageId, userMessageId, demo, model: demo ? null : model.id, modelLabel: demo ? null : model.label });
 
   let text = '';
   let usage = { input: 0, output: 0 };
@@ -183,7 +195,10 @@ export async function runTurn({ ctx, message, conversationId, retryOf, send, sig
         signal,
       });
     } else if (client) {
-      const r = await liveTurn(ctx, historyFor(prior.slice(-16)), message, send, flush, signal);
+      await ensureAvailable(choice);
+      const r = await liveTurn(ctx, model.id, historyFor(prior.slice(-16)), message, send, flush, signal).catch((err) => {
+        throw modelErrorFor(err, choice) ?? err;
+      });
       text = r.text;
       usage = r.usage;
     } else {
@@ -209,7 +224,7 @@ export async function runTurn({ ctx, message, conversationId, retryOf, send, sig
   };
   const [row] = await db
     .insert(schema.lumeMessages)
-    .values({ id: messageId, conversationId: convId, role: 'assistant', text: clean, meta, demo, model: demo ? null : lumeConfig.model, inputTokens: usage.input, outputTokens: usage.output })
+    .values({ id: messageId, conversationId: convId, role: 'assistant', text: clean, meta, demo, model: demo || (error && !usage.output) ? null : model.id, inputTokens: usage.input, outputTokens: usage.output })
     .returning();
   if (ctx.actions.length)
     await db.update(schema.lumeActions).set({ conversationId: convId }).where(inArray(schema.lumeActions.id, ctx.actions.map((a) => a.id)));
@@ -224,6 +239,7 @@ export async function runTurn({ ctx, message, conversationId, retryOf, send, sig
 
 async function liveTurn(
   ctx: LumeCtx,
+  modelId: string,
   history: Anthropic.MessageParam[],
   message: string,
   send: (e: LumeStreamEvent) => void,
@@ -242,7 +258,7 @@ async function liveTurn(
 
   for (let turn = 0; turn < 8; turn++) {
     const stream = client!.messages.stream(
-      { model: lumeConfig.model, max_tokens: lumeConfig.maxOutputTokens, thinking: { type: 'adaptive' }, output_config: { effort: lumeConfig.effort }, system, tools, messages },
+      { model: modelId, max_tokens: lumeConfig.maxOutputTokens, thinking: { type: 'adaptive' }, output_config: { effort: lumeConfig.effort }, system, tools, messages },
       { signal },
     );
     stream.on('text', (delta) => {

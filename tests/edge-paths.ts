@@ -4,7 +4,7 @@
 // origin (the web app on GitHub Pages).
 //
 //   npm run test:edge
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -28,6 +28,8 @@ const post = (p: string, body: unknown, token?: string) =>
     body: JSON.stringify(body),
   });
 
+const bootstrap = spawnSync(process.execPath, ['server/scripts/invite-owner.ts', 'edge@lumera.test'], { cwd: ROOT, env, encoding: 'utf8' });
+if (bootstrap.status !== 0) throw new Error(bootstrap.stderr);
 const server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/index.ts'], { cwd: ROOT, env, stdio: 'ignore' });
 try {
   for (let i = 0; i < 80; i++) {
@@ -35,7 +37,9 @@ try {
     await new Promise((r) => setTimeout(r, 250));
   }
   console.log('Supabase-style paths');
-  const signUp = await post('/api/auth/sign-up/email', { name: 'Edge Test', email: 'edge@lumera.test', password: 'quiet-meadow-anchor-31', admin: true, adminCode: '2580' });
+  const messages = await (await fetch(API + '/api/dev/outbox')).json();
+  const inviteToken = messages.find((message: { to: string }) => message.to === 'edge@lumera.test').link.split('/invite/')[1];
+  const signUp = await post('/api/auth/sign-up/email', { name: 'Edge Test', email: 'edge@lumera.test', password: 'quiet-meadow-anchor-31', inviteToken });
   const token = signUp.headers.get('set-auth-token') ?? '';
   check('sign-up works and returns a bearer token', signUp.status === 200 && Boolean(token), signUp.status);
   check('CORS allows the web app origin', signUp.headers.get('access-control-allow-origin') === WEB_ORIGIN);

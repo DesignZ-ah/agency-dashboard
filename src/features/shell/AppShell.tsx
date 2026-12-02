@@ -20,6 +20,8 @@ import { TaskCreateDialog } from '../tasks/TaskCreateDialog.tsx';
 import { EventEditor } from '../calendar/EventEditor.tsx';
 import { EventDetails } from '../calendar/EventDetails.tsx';
 import { ProjectEditor } from '../projects/ProjectEditor.tsx';
+import { DealEditor } from '../crm/DealEditor.tsx';
+import { DealPanel } from '../crm/DealPanel.tsx';
 import { ProfitEditor } from '../profit/ProfitEditor.tsx';
 import { NoteEditor } from '../notes/NoteEditor.tsx';
 import { LumePanel } from '../lume/LumePanel.tsx';
@@ -35,6 +37,7 @@ interface NavItem {
 
 const NAV: NavItem[] = [
   { to: '/app', label: 'Dashboard', icon: 'home', active: 'homeActive', end: true },
+  { to: '/app/pipeline', label: 'Pipeline', icon: 'pipeline', active: 'pipelineActive' },
   { to: '/app/calendar', label: 'Calendar', icon: 'calendar', active: 'calendarActive' },
   { to: '/app/tasks', label: 'Tasks', icon: 'tasks', active: 'tasksActive' },
   { to: '/app/notes', label: 'Notes', icon: 'notes', active: 'notesActive' },
@@ -192,6 +195,8 @@ function Shell() {
       <EventEditor />
       <EventDetails />
       <ProjectEditor />
+      <DealEditor />
+      <DealPanel />
       <ProfitEditor />
       <NoteEditor />
       <LumePanel />
@@ -303,6 +308,7 @@ function QuickAdd() {
   const me = useMeData();
   const ui = useUI();
   const items = [
+    { label: 'New deal', icon: 'pipeline' as const, onSelect: () => ui.openDealEditor() },
     { label: 'New task', icon: 'tasks' as const, onSelect: () => ui.openNewTask() },
     { label: 'New event', icon: 'calendarAdd' as const, onSelect: () => ui.openNewEvent() },
     { label: 'New note', icon: 'notes' as const, onSelect: () => ui.openNote() },

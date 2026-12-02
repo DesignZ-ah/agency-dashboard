@@ -20,13 +20,14 @@ import { LUME_MAX_INPUT_CHARS } from '../../../shared/schemas.ts';
 import { formatInstant } from '../../../shared/dates.ts';
 import type { LumeAction, LumeMessage, LumeStreamEvent, RecordRef } from '../../../shared/types.ts';
 
-type Page = 'dashboard' | 'calendar' | 'tasks' | 'projects' | 'project' | 'clients' | 'profit' | 'settings' | 'other';
+type Page = 'dashboard' | 'calendar' | 'tasks' | 'projects' | 'project' | 'clients' | 'client' | 'pipeline' | 'profit' | 'settings' | 'other';
 
 const pageOf = (path: string): Page => {
   if (path === '/app' || path === '/app/') return 'dashboard';
   if (path.startsWith('/app/projects/')) return 'project';
+  if (path.startsWith('/app/clients/')) return 'client';
   const seg = path.split('/')[2] as Page | undefined;
-  return seg && ['calendar', 'tasks', 'projects', 'clients', 'profit', 'settings'].includes(seg) ? seg : 'other';
+  return seg && ['calendar', 'tasks', 'projects', 'clients', 'pipeline', 'profit', 'settings'].includes(seg) ? seg : 'other';
 };
 
 const STARTERS: Record<Page, string[]> = {
@@ -35,7 +36,9 @@ const STARTERS: Record<Page, string[]> = {
   tasks: ['Which tasks are overdue?', 'What deadlines do we have this week?', 'What should I focus on today?', 'Which of my tasks can wait until next week?'],
   projects: ['Which projects need attention this week?', 'Draft a launch task list for our next launch.', 'Summarise where each active project stands.', 'What deadlines do we have this week?'],
   project: ['What are the practical next steps for this project?', 'Draft a client review task list for this project.', 'What’s overdue on this project?', 'Schedule a kickoff call for this project.'],
-  clients: ['Which clients have active projects?', 'Which client work is due this week?', 'What should I prepare for upcoming client meetings?', 'How close are we to our monthly profit goal?'],
+  clients: ['Which clients haven’t we contacted in a while?', 'Which clients have active projects?', 'What should I prepare for upcoming client meetings?', 'Which leads have open deals?'],
+  client: ['Summarise where we stand with this client.', 'Draft a follow-up email to this client.', 'Suggest a folder and file names for this client.', 'Turn this client’s open items into a task list.'],
+  pipeline: ['Which follow-ups are due today?', 'Which deals are closest to closing?', 'Summarise the pipeline for this week.', 'Which leads have gone quiet?'],
   profit: ['How close are we to our monthly profit goal?', 'How does this month compare with the last two?', 'Which projects could bring in profit this month?', 'What’s left to reach the target?'],
   settings: ['What can you help me with?', 'What should I focus on today?', 'Which tasks are overdue?', 'Help me prepare a weekly agenda.'],
   other: ['What should I focus on today?', 'Help me prepare a weekly agenda.', 'Which tasks are overdue?', 'How close are we to our monthly profit goal?'],
@@ -71,6 +74,7 @@ export function LumePanel() {
   const [actions, setActions] = useState<Record<string, LumeAction>>({});
   const [streaming, setStreaming] = useState<Streaming | null>(null);
   const [draft, setDraft] = useState('');
+  const [sonnetNext, setSonnetNext] = useState(false);
   const [error, setError] = useState<{ message: string; retryOf?: string; retryable: boolean } | null>(null);
   const [mounted, setMounted] = useState(false);
   const [clearAll, setClearAll] = useState(false);
@@ -140,16 +144,18 @@ export function LumePanel() {
       const controller = new AbortController();
       abort.current = controller;
       if (!retryOf) {
-        setMessages((m) => [...m, { id: `local-${Date.now()}`, role: 'user', text: message, demo: false, createdAt: new Date().toISOString(), refs: [], sources: [], retrievedAt: null, actionIds: [], error: null }]);
+        setMessages((m) => [...m, { id: `local-${Date.now()}`, role: 'user', text: message, demo: false, createdAt: new Date().toISOString(), refs: [], sources: [], retrievedAt: null, actionIds: [], error: null, model: null }]);
         setDraft('');
       } else setMessages((m) => m.filter((x) => x.id !== retryOf));
       setStreaming({ id: 'pending', text: '', status: 'Thinking', refs: [], actionIds: [] });
+      // Sonnet is for one message only; the next one goes back to Haiku.
+      setSonnetNext(false);
       try {
         const res = await fetch(apiUrl('/api/lume/chat'), {
           method: 'POST',
           credentials: CROSS_ORIGIN_API ? 'omit' : 'same-origin',
           headers: { 'Content-Type': 'application/json', ...CLIENT_HEADERS, ...authHeaders() },
-          body: JSON.stringify({ conversationId, message: message || 'retry', page, timezone: tzOf(me), retryOf }),
+          body: JSON.stringify({ conversationId, message: message || 'retry', page, timezone: tzOf(me), retryOf, model: sonnetNext ? 'sonnet' : undefined }),
           signal: controller.signal,
         });
         if (!res.ok || !res.body) {
@@ -184,6 +190,7 @@ export function LumePanel() {
       function handle(e: LumeStreamEvent) {
         switch (e.type) {
           case 'start':
+            if (e.modelLabel) setStreaming((s) => (s ? { ...s, status: `Thinking with ${e.modelLabel}` } : s));
             setConversationId(e.conversationId);
             setMessages((m) => m.map((x) => (x.id.startsWith('local-') ? { ...x, id: e.userMessageId } : x)));
             setStreaming((s) => (s ? { ...s, id: e.messageId } : s));
@@ -213,7 +220,7 @@ export function LumePanel() {
         }
       }
     },
-    [conversationId, me, page, qc, streaming],
+    [conversationId, me, page, qc, streaming, sonnetNext],
   );
 
   // Prompts sent from elsewhere (e.g. "Next steps" on a project page).
@@ -351,7 +358,9 @@ export function LumePanel() {
               Demo mode: no Claude API key is configured on this development server, so answers are scripted responses built from your real records. They are labelled “Demo response”.
             </Notice>
           )}
-          <p className="powered">{mode === 'live' ? `Powered by Claude${me.lume.model ? ` · ${me.lume.model}` : ''}` : 'Powered by Claude when connected'}</p>
+          <p>Lume answers with Claude Haiku. For a harder request, write “Use Sonnet for this” or switch on Sonnet under the message box — it applies to that one message, then Lume goes back to Haiku. If a model isn’t available, Lume tells you instead of quietly switching.</p>
+          <p>Lume drafts emails, Slack replies, folder and file names and task lists. It can’t send messages or move files: copy the draft where it goes. Anything saved to the workspace is shown first and waits for your Confirm.</p>
+          <p className="powered">{mode === 'live' ? `Powered by Claude${me.lume.model ? ` · ${me.lume.model}` : ''}${me.lume.sonnetModel ? ` · Sonnet on request: ${me.lume.sonnetModel}` : ''}` : 'Powered by Claude when connected'}</p>
         </div>
       )}
 
@@ -443,6 +452,20 @@ export function LumePanel() {
                 <Icon name="send" size={18} />
               </button>
             )}
+            {mode === 'live' && (
+              <div className="lume-model-row">
+                <button
+                  type="button"
+                  className={`chip-btn ${sonnetNext ? 'is-on' : ''}`}
+                  aria-pressed={sonnetNext}
+                  onClick={() => setSonnetNext((v) => !v)}
+                  title="Use Claude Sonnet for your next message only. You can also write “Use Sonnet for this”."
+                >
+                  {sonnetNext ? 'Sonnet for this message' : 'Use Sonnet for next message'}
+                </button>
+                <span className="muted-sm">{sonnetNext ? 'Then back to Haiku' : 'Answers use Claude Haiku'}</span>
+              </div>
+            )}
             <p className="lume-disclosure">
               {draft.length > LUME_MAX_INPUT_CHARS - 400 ? `${LUME_MAX_INPUT_CHARS - draft.length} characters left · ` : ''}Relevant workspace records are sent to Anthropic to answer. Lume asks before saving changes.
             </p>
@@ -471,6 +494,8 @@ export function LumePanel() {
   );
 }
 
+const modelName = (id: string) => (/sonnet/i.test(id) ? 'Sonnet' : /haiku/i.test(id) ? 'Haiku' : /opus/i.test(id) ? 'Opus' : id);
+
 function MessageItem({ m, actions, tz, onActionChange }: { m: LumeMessage; actions: Record<string, LumeAction>; tz: string; onActionChange: (a: LumeAction) => void }) {
   if (m.role === 'user')
     return (
@@ -482,9 +507,10 @@ function MessageItem({ m, actions, tz, onActionChange }: { m: LumeMessage; actio
     <li className={`lume-msg is-assistant ${m.error ? 'has-error' : ''}`}>
       {m.text && <LumeText text={m.text} refs={m.refs} />}
       {m.actionIds.map((id) => actions[id] && <ActionCard key={id} action={actions[id]} onChange={onActionChange} />)}
-      {(m.sources.length > 0 || m.demo) && (
+      {(m.sources.length > 0 || m.demo || m.model) && (
         <p className="lume-meta">
           {m.demo && <span className="tag tag-xs">Demo response</span>}
+          {m.model && <span className="tag tag-xs" title={m.model}>{modelName(m.model)}</span>}
           {m.sources.length > 0 && (
             <span>
               From {m.sources.join(', ')}

@@ -13,6 +13,7 @@ import { applyTheme, readTheme, type ThemePref } from '../../lib/theme.ts';
 import { relativeTime, timeZoneOptions } from '../../lib/format.ts';
 import { resizeImage } from '../../lib/image.ts';
 import { can, useMeData } from '../shell/me.tsx';
+import { McpConnections } from './McpConnections.tsx';
 import { PasswordField } from '../auth/PasswordField.tsx';
 import { REMINDERS } from '../calendar/calUtils.ts';
 import { ROLE_LABEL, ROLE_SUMMARY, type Role } from '../../../shared/permissions.ts';
@@ -503,6 +504,9 @@ function LumeSettings() {
           Delete my Lume conversations
         </Button>
       </Section>
+      <Section title="My connections" description="Connect your own Slack (and any other services the server allows) so Lume can search and read them when you ask. Only you can use your connection. Lume can’t post, send or change anything there; it gives you drafts to paste. What it reads is sent to Claude as part of your chat.">
+        <McpConnections />
+      </Section>
       {can(me, 'data.export') && <ExportSection />}
       <ConfirmDialog
         open={confirm}
@@ -548,6 +552,9 @@ function ExportSection() {
         </Button>
         <Button variant="secondary" icon="download" loading={busy === '/api/export/tasks.csv'} onClick={() => void download('/api/export/tasks.csv', 'lumera-tasks.csv')}>
           Tasks (CSV)
+        </Button>
+        <Button variant="secondary" icon="download" loading={busy === '/api/export/deals.csv'} onClick={() => void download('/api/export/deals.csv', 'lumera-deals.csv')}>
+          Deals (CSV)
         </Button>
         <Button variant="secondary" icon="download" loading={busy === '/api/export/profit.csv'} onClick={() => void download('/api/export/profit.csv', 'lumera-profit.csv')}>
           Profit (CSV)

@@ -2,14 +2,16 @@
   "imports": {
     "@anthropic-ai/sdk": "npm:@anthropic-ai/sdk@0.129.0",
     "@anthropic-ai/sdk/": "npm:/@anthropic-ai/sdk@0.129.0/",
-    "better-auth": "npm:better-auth@1.7.6",
-    "better-auth/": "npm:/better-auth@1.7.6/",
+    "better-auth": "npm:better-auth@1.7.29",
+    "better-auth/": "npm:/better-auth@1.7.29/",
     "drizzle-orm": "npm:drizzle-orm@0.45.3",
     "drizzle-orm/": "npm:/drizzle-orm@0.45.3/",
-    "hono": "npm:hono@4.13.9",
-    "hono/": "npm:/hono@4.13.9/",
-    "nodemailer": "npm:nodemailer@10.0.10",
+    "hono": "npm:hono@4.13.23",
+    "hono/": "npm:/hono@4.13.23/",
+    "nodemailer": "npm:nodemailer@10.6.2",
+    "@modelcontextprotocol/sdk/client/index.js": "npm:@modelcontextprotocol/sdk@1.32.2/client/index.js",
+    "@modelcontextprotocol/sdk/client/streamableHttp.js": "npm:@modelcontextprotocol/sdk@1.32.2/client/streamableHttp.js",
     "pg": "npm:pg@8.23.0",
-    "zod": "npm:zod@4.6.5"
+    "zod": "npm:zod@4.6.7"
   }
 }

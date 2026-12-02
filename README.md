@@ -29,18 +29,15 @@ npm run dev
 
 This creates a separate workspace named **“Lumera Creative (Demo)”**. It is labelled as a demo throughout the app and never mixed with your real workspace. Sign in as `avery@demo.lumera.test` (owner), `maya@…` (admin), `theo@…` or `sam@…` (members). The password is `studio-demo-2026`, or whatever you set in `DEMO_PASSWORD`.
 
-### Create the real workspace (the two business owners)
+### Invite Lumera staff
 
+Existing owners and admins can invite staff from **Settings → Members**. Each invitation is tied to one email address, expires after seven days, and can be revoked or resent. New staff open the invitation, enter their name and password, and join the workspace in one step. Client records do not grant access.
 
----
+For a new installation with no staff yet, configure the target database, app URL and email delivery, then run `npm run invite:owner -- name@example.com` from a trusted server shell using the first owner's address. For local embedded development, stop the server before running the command and use the development outbox to open the email. Repeating setup replaces the previous first-owner invitation. Once a staff member joins, use Settings for further invitations.
 
 ## Accounts and access
 
-- **Sign-up:** name, email and password (at least 10 characters, common passwords refused). You're signed in immediately; there is no email-confirmation step, and your time zone is taken from the browser. Passwords are hashed with scrypt by **Better Auth**. Sessions are database-backed httpOnly cookies lasting 14 days, and you can review or revoke them in **Settings → Security**. Password reset links work once, for one hour, and sign out every other session.
-- **Signing up grants no access to company data.** Access comes only from:
-  - **The admin code**, for the business owners. It is checked before the account is created. Wrong guesses are limited to 5 per address per 15 minutes and 12 overall per hour, so the four digits can't be tried one by one.
-  - **An invitation**, for everyone else. Because addresses aren't confirmed at sign-up, an invitation is accepted only through the link emailed to that address. Opening the link also marks the email as confirmed.
-- Anyone without access sees the pending-access screen.
+- Passwords are hashed with scrypt. Sessions last 14 days and can be revoked in **Settings → Security**. Password reset links work once, for one hour.
 - **Quick-unlock PIN (optional):** a four-digit PIN can unlock a session that locked after inactivity. It can never sign anyone in. It is hashed with scrypt and peppered with the server secret. Five wrong PINs end the session.
 
 | Permission | Owner | Admin | Member |
@@ -78,7 +75,8 @@ Set these on the **server** only:
 
 ```bash
 ANTHROPIC_API_KEY=sk-ant-...
-LUME_MODEL=claude-opus-5        # any Claude model id
+LUME_MODEL=claude-haiku-5-5            # default for chat and briefings
+LUME_SONNET_MODEL=claude-sonnet-5-5    # one message at a time, on request
 ```
 
 - **What it does:**
@@ -181,7 +179,7 @@ One-time setup:
 
 1. **GitHub:** in the repository, open **Actions** and enable workflows (forks start with them off). Then go to **Settings → Pages → Source** and choose **GitHub Actions**.
 2. **Supabase access for deploys:** in Supabase, go to **Account → Access Tokens** and generate a token. In GitHub, go to **Settings → Secrets and variables → Actions** and add it as `SUPABASE_ACCESS_TOKEN`.
-3. **Admin code:** in Supabase, go to **Edge Functions → Secrets** and add `ADMIN_SIGNUP_CODE` with your own four digits. Optionally add `ANTHROPIC_API_KEY` for Lume and `RESEND_API_KEY` + `MAIL_FROM` for email. The workflow sets `APP_URL` and a generated `BETTER_AUTH_SECRET` itself.
+3. **Email delivery:** add `RESEND_API_KEY` and `MAIL_FROM` in Supabase Edge Function secrets for staff invitations. Optionally add `ANTHROPIC_API_KEY` for Lume. The workflow sets `APP_URL` and a generated `BETTER_AUTH_SECRET` itself.
 4. Push to `main`, or run the **Deploy** workflow by hand. The site appears at `https://<owner>.github.io/<repository>/`.
 
 The project ref and publishable key in the workflow are public by design. Secrets live only in GitHub and Supabase.
@@ -190,7 +188,7 @@ The project ref and publishable key in the workflow are public by design. Secret
 
 **Docker:** `docker build -t lumera . && docker run -p 8787:8787 --env-file .env lumera`
 
-**Render:** push the repository and create a *Blueprint* from `render.yaml`. It sets up the web service, PostgreSQL, a generated auth secret and the health check. When asked, enter your own `ADMIN_SIGNUP_CODE` (required). `ANTHROPIC_API_KEY`, `MAIL_FROM` and `RESEND_API_KEY` are optional and can be added later. The app uses its `onrender.com` address automatically; set `APP_URL` only if you add a custom domain.
+**Render:** push the repository and create a *Blueprint* from `render.yaml`. It sets up the web service, PostgreSQL, a generated auth secret and the health check. Configure email delivery for staff invitations. Add `ANTHROPIC_API_KEY` to enable Lume. The app uses its `onrender.com` address automatically; set `APP_URL` only if you add a custom domain.
 
 Production checklist:
 
@@ -200,7 +198,7 @@ Production checklist:
 - [ ] `TRUST_PROXY=1` behind a proxy or load balancer, so rate limits see real client IPs
 - [ ] An email provider and `MAIL_FROM`. Without one the app still runs, but password-reset and invitation emails can't be sent.
 - [ ] `ANTHROPIC_API_KEY`, plus Lume limits suited to your budget
-- [ ] Your own four-digit `ADMIN_SIGNUP_CODE`, shared only between the owners. Production won't start without one, because the built-in development code is public.
+- [ ] Verify an owner can invite a staff member by email
 
 **Scaling note:** run **one instance**. Live updates (Server-Sent Events) and the app-level rate limiter are in-process. Running more instances would need a shared channel, such as Postgres `LISTEN/NOTIFY`. Auth rate limits are already database-backed.
 
@@ -208,7 +206,7 @@ Production checklist:
 
 ## Security summary
 
-- Better Auth handles sign-up, sign-in, reset and sessions, with database-backed rate limits on every auth endpoint. Wrong admin codes are rate limited separately. The client IP is taken from the socket, or from the proxy when `TRUST_PROXY=1`.
+- Better Auth handles sign-up, sign-in, reset and sessions, with database-backed rate limits on every auth endpoint. The client IP is taken from the socket, or from the proxy when `TRUST_PROXY=1`.
 - The server enforces permissions on every API request, and every query is scoped to the caller's workspace.
 - Requests are protected against cross-site forgery: writes need the same origin plus a custom header.
 - Security headers: a strict Content-Security-Policy, `frame-ancestors 'none'`, and HSTS on HTTPS.
@@ -233,7 +231,7 @@ npm run test:e2e
 
 `test:e2e` starts its own server against a throwaway embedded database. It walks through:
 
-- sign-up with instant sign-in, the admin code (including lockout after wrong guesses), and the partner joining the same workspace as an admin
+- invited owner setup, staff invitations, and rejection of public signup
 - an invitation accepted through its emailed link
 - both owners seeing each other's tasks, events and notes labelled with who added them, note edit conflicts, and live updates
 - projects, tasks and events
@@ -276,6 +274,18 @@ tests/e2e.ts          end-to-end journey
 - **Automated backups** must be switched on at your database provider. The app can't enable them for you.
 - **Recurring events** support daily, weekly (chosen weekdays) and monthly repeats, with “this event” or “all events” edits. “This and following” edits and per-occurrence attendee changes are not supported. Changing a series' time resets one-off changes to its occurrences, and the editor warns about this.
 - Event reminders and due-date notices are **in-app** (bell and toasts). Only task assignments can also be emailed.
-- Email addresses aren't confirmed at sign-up. A typo in your email doesn't stop you signing in with it as typed, but reset emails will go to the wrong address, and the email can't be changed in the app yet.
+- Staff confirm their email by accepting their invitation.
 - Changing a sign-in email and deleting an account aren’t available in the app yet. An owner can remove someone from the workspace, which ends their access immediately.
 - Run a single server instance (see *Scaling note*).
+
+### Connect Slack and other MCP servers to Lume
+
+In **Settings → Lume & data → My MCP connections**, each staff member connects their own account. A connection is saved after the server successfully lists at least one permitted tool. Ask live Lume a question such as “Search Slack for the Harbor kickoff decision.” Retrieved content is sent to Claude and the answer is saved in that staff member’s Lume conversation. Disconnect removes the saved credential. Slack app authorization can also be revoked from Slack.
+
+**Slack setup.** Create or reuse a Lumera internal Slack app. Add the redirect URL `<APP_URL>/app/settings/lume` (include the dashboard’s base path) and the user scopes `search:read.public` and `channels:history`. Configure `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET` in the CRM server environment or Supabase Edge Function secrets. After deployment, choose **Connect Slack** and approve the app with your work account. The integration uses Slack’s user OAuth flow with PKCE and refreshes rotating tokens. [Slack MCP setup](https://docs.slack.dev/ai/slack-mcp-server/)
+
+Full guide: [docs/lume-connections.md](docs/lume-connections.md).
+
+**Additional servers.** Set `LUME_MCP_SERVERS` on the server to a JSON array. Each entry has a unique ID, a display label, a trusted HTTPS Streamable HTTP endpoint, authentication mode (`bearer` or `none`), and the exact names of read-only tools to enable. The host administrator must verify each permitted tool only reads data. Bearer credentials are supplied individually in Settings. See the example in `.env.example`. Providers requiring a separate interactive OAuth flow need a provider-specific adapter or a provider-issued bearer token. Local stdio commands need a hosted MCP endpoint to work with this deployment.
+
+Personal credentials are encrypted using a key derived from `BETTER_AUTH_SECRET`. After rotating that secret, reconnect accounts. Live answers also require the server’s `ANTHROPIC_API_KEY`.

@@ -3,13 +3,22 @@
 // notifications and teammates open the same view.
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
-import type { EventOccurrence, Note, ProfitEntry, Project } from '../../../shared/types.ts';
+import type { Deal, DealStage, EventOccurrence, Note, ProfitEntry, Project } from '../../../shared/types.ts';
 
 export interface TaskDefaults {
   dueDate?: string | null;
   projectId?: string | null;
   assigneeIds?: string[];
   status?: 'todo' | 'in_progress' | 'review' | 'done';
+}
+export interface DealDefaults {
+  clientId?: string;
+  stage?: DealStage;
+}
+export interface ProjectDefaults {
+  name?: string;
+  clientId?: string;
+  dealId?: string;
 }
 export interface EventDefaults {
   date?: string;
@@ -32,8 +41,8 @@ interface UI {
   closeEventEditor: () => void;
   eventDetails: EventOccurrence | null;
   showEvent: (o: EventOccurrence | null) => void;
-  projectEditor: { project: Project | null } | null;
-  openProjectEditor: (p?: Project | null) => void;
+  projectEditor: { project: Project | null; defaults?: ProjectDefaults } | null;
+  openProjectEditor: (p?: Project | null, defaults?: ProjectDefaults) => void;
   closeProjectEditor: () => void;
   profitEditor: { entry: ProfitEntry | null; projectId?: string | null } | null;
   openProfitEditor: (entry?: ProfitEntry | null, projectId?: string | null) => void;
@@ -41,6 +50,12 @@ interface UI {
   noteEditor: { note: Note | null } | null;
   openNote: (note?: Note | null) => void;
   closeNote: () => void;
+  dealId: string | null;
+  openDeal: (id: string) => void;
+  closeDeal: () => void;
+  dealEditor: { deal: Deal | null; defaults: DealDefaults } | null;
+  openDealEditor: (deal?: Deal | null, defaults?: DealDefaults) => void;
+  closeDealEditor: () => void;
   lume: { open: boolean; prompt: string | null };
   openLume: (prompt?: string) => void;
   closeLume: () => void;
@@ -57,6 +72,7 @@ export function UIProvider({ children }: { children: ReactNode }) {
   const [projectEditor, setProjectEditor] = useState<UI['projectEditor']>(null);
   const [profitEditor, setProfitEditor] = useState<UI['profitEditor']>(null);
   const [noteEditor, setNoteEditor] = useState<UI['noteEditor']>(null);
+  const [dealEditor, setDealEditor] = useState<UI['dealEditor']>(null);
   const [lume, setLume] = useState<UI['lume']>({ open: false, prompt: null });
 
   const setParam = useCallback(
@@ -88,7 +104,7 @@ export function UIProvider({ children }: { children: ReactNode }) {
       eventDetails,
       showEvent: setEventDetails,
       projectEditor,
-      openProjectEditor: (project = null) => setProjectEditor({ project }),
+      openProjectEditor: (project = null, defaults) => setProjectEditor({ project, defaults }),
       closeProjectEditor: () => setProjectEditor(null),
       profitEditor,
       openProfitEditor: (entry = null, projectId = null) => setProfitEditor({ entry, projectId }),
@@ -96,12 +112,18 @@ export function UIProvider({ children }: { children: ReactNode }) {
       noteEditor,
       openNote: (note = null) => setNoteEditor({ note }),
       closeNote: () => setNoteEditor(null),
+      dealId: params.get('deal'),
+      openDeal: (id) => setParam('deal', id),
+      closeDeal: () => setParam('deal', null),
+      dealEditor,
+      openDealEditor: (deal = null, defaults = {}) => setDealEditor({ deal, defaults }),
+      closeDealEditor: () => setDealEditor(null),
       lume,
       openLume: (prompt) => setLume({ open: true, prompt: prompt ?? null }),
       closeLume: () => setLume((l) => ({ ...l, open: false })),
       consumeLumePrompt: () => setLume((l) => ({ ...l, prompt: null })),
     }),
-    [params, setParam, newTask, eventEditor, eventDetails, projectEditor, profitEditor, noteEditor, lume],
+    [params, setParam, newTask, eventEditor, eventDetails, projectEditor, profitEditor, noteEditor, dealEditor, lume],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

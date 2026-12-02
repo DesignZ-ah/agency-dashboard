@@ -29,6 +29,34 @@
       "when": 1791500794061,
       "tag": "0003_supabase_lockdown",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796166622204,
+      "tag": "0004_crm",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796172785201,
+      "tag": "0005_staff_invitations",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796174537471,
+      "tag": "0006_mcp_connections",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796177301081,
+      "tag": "0007_crm_project_link",
+      "breakpoints": true
     }
   ]
 }

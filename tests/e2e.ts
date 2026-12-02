@@ -5,7 +5,7 @@
 // Starts its own API on a spare port with an empty embedded PostgreSQL in a
 // temporary folder (your data is never touched), seeds a separate demo
 // workspace to prove cross-workspace isolation, then walks the full journey:
-// instant sign-up, the admin code, the business partner joining the same
+// invitation-only signup, first-owner setup, the business partner joining the same
 // workspace, invitation, projects/tasks/events, both owners seeing each
 // other's work (labelled with who added it) and shared notes, live updates,
 // profit, Lume (demo mode) with a confirmed action, persistence, permissions,
@@ -54,11 +54,11 @@ class Browser {
       else this.jar.set(k, v);
     }
   }
-  async req(method: string, p: string, body?: unknown) {
+  async req(method: string, p: string, body?: unknown, headers: Record<string, string> = {}) {
     const res = await fetch(BASE + p, {
       method,
       redirect: 'manual',
-      headers: { 'Content-Type': 'application/json', Origin: BASE, 'X-Lumera-Client': '1', Cookie: this.cookie(), 'X-Forwarded-For': this.ip },
+      headers: { 'Content-Type': 'application/json', Origin: BASE, 'X-Lumera-Client': '1', Cookie: this.cookie(), 'X-Forwarded-For': this.ip, ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     this.store(res);
@@ -165,6 +165,8 @@ async function main() {
   const seed = spawnSync(process.execPath, [...nodeArgs, 'server/scripts/seed-demo.ts'], { cwd: ROOT, env, encoding: 'utf8' });
   if (seed.status !== 0) throw new Error(`Demo seed failed:\n${seed.stderr}`);
 
+  const bootstrap = spawnSync(process.execPath, [...nodeArgs, 'server/scripts/invite-owner.ts', 'avery@lumera.test'], { cwd: ROOT, env, encoding: 'utf8' });
+  if (bootstrap.status !== 0) throw new Error(bootstrap.stderr);
   const server = spawn(process.execPath, [...nodeArgs, 'server/index.ts'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
   proc.server = server;
   let serverLog = '';
@@ -180,19 +182,19 @@ async function main() {
     if (i === 79) throw new Error(`Server did not start:\n${serverLog}`);
   }
 
-  // ── 1. Creating an account signs you straight in; the admin code gives access ──
-  section('1 · Sign-up and the admin code');
+  section('1 · Staff invitations');
   const owner = new Browser();
-  let r = await owner.post('/api/auth/sign-up/email', { name: 'Avery Stone', email: 'avery@lumera.test', password: 'short' });
+  const ownerToken = (await outbox('avery@lumera.test', 'invited')).link.split('/invite/')[1];
+  let r = await owner.post('/api/auth/sign-up/email', { name: 'Avery Stone', email: 'avery@lumera.test', inviteToken: ownerToken, password: 'short' });
   check('weak password rejected', r.status === 400, r.data);
-  r = await owner.post('/api/auth/sign-up/email', { name: 'Avery Stone', email: 'avery@lumera.test', password: 'password123' });
+  r = await owner.post('/api/auth/sign-up/email', { name: 'Avery Stone', email: 'avery@lumera.test', inviteToken: ownerToken, password: 'password123' });
   check('common password rejected', r.status === 400, r.data);
-  r = await owner.post('/api/auth/sign-up/email', { name: 'Avery Stone', email: 'avery@lumera.test', password: 'tidal-harbor-lantern-42', admin: true, adminCode: '0000' });
-  check('wrong admin code refused before any account is created', r.status === 403 && r.data.code === 'BAD_ADMIN_CODE', r.data);
+  r = await owner.post('/api/auth/sign-up/email', { name: 'Avery Stone', email: 'avery@lumera.test', password: 'tidal-harbor-lantern-42', admin: true, adminCode: ADMIN_CODE });
+  check('legacy admin code refused before any account is created', r.status === 403 && r.data.code === 'INVITATION_REQUIRED', r.data);
   r = await owner.get('/api/me');
   check('…and nobody is signed in', r.status === 401, r.status);
-  r = await owner.post('/api/auth/sign-up/email', { name: 'Avery Stone', email: 'avery@lumera.test', password: 'tidal-harbor-lantern-42', admin: true, adminCode: ADMIN_CODE, timezone: 'America/New_York' });
-  check('admin sign-up accepted', r.status === 200, r.data);
+  r = await owner.post('/api/auth/sign-up/email', { name: 'Avery Stone', email: 'avery@lumera.test', password: 'tidal-harbor-lantern-42', inviteToken: ownerToken, timezone: 'America/New_York' });
+  check('invited owner sign-up accepted', r.status === 200, r.data);
   r = await owner.get('/api/me');
   check('signed in straight away, no email step or onboarding', r.status === 200 && r.data.profile.onboarded === true && r.data.profile.timezone === 'America/New_York', r.data);
   check('first admin creates Lumera Creative as its owner', r.data.workspace?.name === 'Lumera Creative' && r.data.workspace.role === 'owner' && r.data.workspace.isDemo === false, r.data.workspace);
@@ -202,10 +204,12 @@ async function main() {
   r = await owner.post('/api/auth/sign-in/email', { email: 'avery@lumera.test', password: 'tidal-harbor-lantern-42' });
   check('signs back in with email and password', r.status === 200, r.data);
 
-  // ── 2. The business partner signs up with the same code and joins the same workspace ──
+  // ── 2. The business partner joins the same workspace by invitation ──
   section('2 · Business partner joins as admin');
   const partner = new Browser();
-  await signUp(partner, 'Jordan Reyes', 'jordan@lumera.test', 'maple-orbit-canyon-19', { admin: true, adminCode: ADMIN_CODE });
+  await owner.post('/api/invitations', { email: 'jordan@lumera.test', role: 'admin' });
+  const partnerToken = (await outbox('jordan@lumera.test', 'invited')).link.split('/invite/')[1];
+  await signUp(partner, 'Jordan Reyes', 'jordan@lumera.test', 'maple-orbit-canyon-19', { inviteToken: partnerToken });
   r = await partner.get('/api/me');
   check('partner lands in the same workspace as an admin', r.data.workspace?.id === orgId && r.data.workspace.role === 'admin', r.data.workspace);
   check('partner has admin permissions (profit, invites, exports)', ['finance.record', 'members.invite', 'data.export'].every((p) => r.data.workspace.permissions.includes(p)), r.data.workspace?.permissions);
@@ -213,18 +217,18 @@ async function main() {
   r = await owner.get('/api/members');
   check('both owners appear in the team', r.data.length === 2 && r.data.some((m: any) => m.id === partnerId && m.role === 'admin'), r.data);
   r = await owner.get('/api/notifications');
-  check('owner is told the partner joined', r.data.items.some((n: any) => n.kind === 'admin_joined' && n.title.includes('Jordan')), r.data.items);
+  check('owner is told the partner joined', r.data.items.some((n: any) => n.kind === 'invite_accepted' && n.title.includes('Jordan')), r.data.items);
 
   const stranger = new Browser();
-  await signUp(stranger, 'Sam Stranger', 'sam@elsewhere.test', 'quiet-meadow-anchor-31');
+  const signup = { name: 'Sam Stranger', email: 'sam@elsewhere.test', password: 'quiet-meadow-anchor-31' };
+  for (const inviteToken of [undefined, 'invalid', ownerToken]) {
+    r = await stranger.post('/api/auth/sign-up/email', { ...signup, inviteToken });
+    check('public, invalid or used invitation refused', r.status === 403, r.status);
+  }
   r = await stranger.get('/api/me');
-  check('sign-up without the code: signed in, but no company access', r.status === 200 && r.data.workspace === null && r.data.adminCodeAvailable === true, r.data);
-  r = await stranger.get('/api/tasks');
-  check('company data blocked without membership', r.status === 403 && r.data.error.code === 'no_workspace', r.data);
-  for (let i = 0; i < 5; i++) r = await stranger.post('/api/me/admin-access', { code: String(1000 + i) });
-  check('wrong admin codes refused', r.status === 403 && r.data.error.code === 'bad_admin_code', r.data);
-  r = await stranger.post('/api/me/admin-access', { code: ADMIN_CODE });
-  check('guessing locks the code out, even for the right code', r.status === 429 && r.data.error.code === 'admin_code_locked', r.data);
+  check('outsider has no session', r.status === 401, r.status);
+  r = await partner.post('/api/me/admin-access', { code: ADMIN_CODE });
+  check('legacy admin-access route disabled', r.status >= 400, r.status);
 
   // ── 2b. An invited team member joins through the emailed link ──
   section('2b · Invitation');
@@ -234,14 +238,15 @@ async function main() {
   const maya = new Browser();
   r = await maya.get(`/api/invites/${token}`);
   check('invitation preview shows the workspace', r.data.orgName === 'Lumera Creative' && r.data.status === 'open', r.data);
-  await signUp(maya, 'Maya Chen', 'maya@lumera.test', 'coral-summit-violet-7');
-  r = await maya.get('/api/me');
-  check('unconfirmed email does not reveal invitations', r.data.workspace === null && r.data.pendingInvitations.length === 0, r.data);
-  const inviteId = (await owner.get('/api/invitations')).data.find((i: any) => i.email === 'maya@lumera.test')?.id;
-  r = await maya.post(`/api/me/invitations/${inviteId}/accept`);
-  check('accepting without the emailed link is refused', r.status === 403 && r.data.error.code === 'use_link', r.data);
-  r = await maya.post(`/api/invites/${token}/accept`);
-  check('invitation accepted through the link', r.status === 200, r.data);
+  r = await stranger.post('/api/auth/sign-up/email', { ...signup, inviteToken: token });
+  check('invitation only works for the recipient', r.status === 403, r.status);
+  await owner.post('/api/invitations', { email: signup.email, role: 'member' });
+  const revoked = (await outbox(signup.email, 'invited')).link.split('/invite/')[1];
+  const invitation = (await owner.get('/api/invitations')).data.find((row: { email: string }) => row.email === signup.email);
+  await owner.del(`/api/invitations/${invitation.id}`);
+  const rejected = await new Browser().post('/api/auth/sign-up/email', { ...signup, inviteToken: revoked });
+  check('a cancelled invitation cannot register its recipient', rejected.status === 403, rejected.status);
+  await signUp(maya, 'Maya Chen', 'maya@lumera.test', 'coral-summit-violet-7', { inviteToken: token });
   r = await maya.get('/api/me');
   check('joined Lumera Creative as member; email now confirmed', r.data.workspace?.name === 'Lumera Creative' && r.data.workspace.role === 'member' && r.data.user.emailVerified === true, r.data);
   r = await maya.post(`/api/invites/${token}/accept`);
@@ -423,6 +428,83 @@ async function main() {
   const crossSite = await fetch(`${BASE}/api/tasks`, { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: owner.cookie(), Origin: 'https://evil.example' }, body: '{"title":"x"}' });
   check('cross-site write blocked', crossSite.status === 403);
 
+  // ── 9. CRM: deals, contacts, the call/email log ──
+  section('9 · CRM');
+  r = await owner.post('/api/deals', { title: 'Voice receptionist', newClientName: 'Brightside Plumbing', newContactName: 'Dana Ruiz', newContactPhone: '555-0100', service: 'receptionist', stage: 'new', valueCents: 9900, billing: 'monthly', source: 'website_audit', followUpOn: add(today, 3), idempotencyKey: 'e2e-deal-1' });
+  check('deal with a new lead and contact', r.status === 201 && r.data.deal.clientName === 'Brightside Plumbing' && r.data.deal.contactName === 'Dana Ruiz', r.data);
+  let deal = r.data.deal;
+  const leadId = deal.clientId;
+  check('the deal belongs to whoever added it', deal.ownerId === (await owner.get('/api/me')).data.user.id, deal);
+  r = await owner.post('/api/deals', { title: 'Voice receptionist', newClientName: 'Brightside Plumbing', idempotencyKey: 'e2e-deal-1' });
+  check('double submit does not duplicate the deal', r.status === 200 && r.data.duplicate === true && r.data.deal.id === deal.id, r.data);
+  r = await owner.get('/api/clients');
+  const lead = r.data.find((c: any) => c.id === leadId);
+  check('new client is a lead with its primary contact', lead?.status === 'lead' && lead.contactName === 'Dana Ruiz' && lead.openDeals === 1, lead);
+  r = await maya.get('/api/deals?open=1');
+  check('teammates see the same pipeline', r.data.some((d: any) => d.id === deal.id), r.data.length);
+  r = await maya.post(`/api/clients/${leadId}/contacts`, { name: 'Lee Ruiz', email: 'lee@brightside.example', role: 'Co-owner' });
+  check('second contact added, not primary', r.status === 201 && r.data.isPrimary === false, r.data);
+  const leeId = r.data.id;
+  r = await maya.patch(`/api/contacts/${leeId}`, { isPrimary: true });
+  r = await owner.get(`/api/clients/${leadId}`);
+  check('one primary contact, mirrored on the client', r.data.contacts.filter((k: any) => k.isPrimary).length === 1 && r.data.contactName === 'Lee Ruiz' && r.data.contactEmail === 'lee@brightside.example', r.data);
+  r = await maya.post('/api/interactions', { clientId: leadId, dealId: deal.id, contactId: leeId, kind: 'call', summary: 'Left a voicemail about the audit.', followUpOn: add(today, -1) });
+  check('call logged by a member', r.status === 201 && r.data.kind === 'call' && r.data.contactName === 'Lee Ruiz', r.data);
+  const mayaLog = r.data.id;
+  r = await maya.get('/api/deals?followUps=1');
+  check('logging can set the next follow-up (now overdue)', r.data.some((d: any) => d.id === deal.id && d.followUpOn === add(today, -1)), r.data);
+  r = await owner.get('/api/deals/summary');
+  check('pipeline totals calculated by the app', r.data.openMonthlyCents >= 9900 && r.data.followUpsDue >= 1, r.data);
+  r = await owner.get('/api/clients');
+  check('client shows when it was last contacted', Boolean(r.data.find((c: any) => c.id === leadId)?.lastTouchAt));
+  r = await owner.post('/api/interactions', { clientId: leadId, kind: 'text', summary: 'x', occurredAt: new Date(Date.now() + 86_400_000).toISOString() });
+  check('future log entries refused', r.status === 422, r.data);
+  r = await owner.patch(`/api/deals/${deal.id}`, { version: deal.version, changes: { stage: 'contacted' } });
+  check('stale deal edit refused (409)', r.status === 409, r.data);
+  deal = (await owner.get(`/api/deals/${deal.id}`)).data;
+  check('deal shows its own log', deal.interactions.length === 1, deal.interactions);
+  r = await owner.patch(`/api/deals/${deal.id}`, { version: deal.version, changes: { stage: 'pending' } });
+  check('invalid stage rejected', r.status === 422, r.data);
+  r = await owner.patch(`/api/deals/${deal.id}`, { version: deal.version, changes: { valueCents: -5 } });
+  check('negative value rejected', r.status === 422, r.data);
+  r = await maya.patch(`/api/deals/${deal.id}`, { version: deal.version, changes: { stage: 'won' } });
+  check('deal won', r.status === 200 && r.data.stage === 'won' && Boolean(r.data.closedAt), r.data);
+  r = await owner.get('/api/clients');
+  check('winning makes the lead an active client', r.data.find((c: any) => c.id === leadId)?.status === 'active');
+  r = await owner.get('/api/deals/summary');
+  check('won this month counted', r.data.wonThisMonthCount === 1 && r.data.wonThisMonthMonthlyCents === 9900, r.data);
+  r = await owner.get('/api/activity');
+  check('activity names who won the deal', r.data.items.some((a: any) => a.entityType === 'deal' && a.summary.startsWith('won')), r.data.items.slice(0, 5));
+  r = await owner.post('/api/interactions', { clientId: leadId, kind: 'email', summary: 'Sent the welcome email.' });
+  const ownerLog = r.data.id;
+  r = await maya.del(`/api/interactions/${ownerLog}`);
+  check('members cannot delete someone else’s log entry', r.status === 403, r.data);
+  r = await maya.del(`/api/interactions/${mayaLog}`);
+  check('people can delete their own log entry', r.status === 200, r.data);
+  r = await maya.del(`/api/deals/${deal.id}`);
+  check('members cannot delete deals', r.status === 403, r.data);
+  r = await owner.del(`/api/clients/${leadId}`);
+  check('a client with deals cannot be deleted', r.status === 409, r.data);
+  r = await demo.get(`/api/deals/${deal.id}`);
+  check('another workspace cannot read this deal', r.status === 404, r.data);
+  r = await demo.get(`/api/clients/${leadId}`);
+  check('another workspace cannot read this client', r.status === 404, r.data);
+  r = await demo.post('/api/interactions', { clientId: leadId, kind: 'note', summary: 'sneaky' });
+  check('another workspace cannot log against this client', r.status === 422, r.data);
+  r = await demo.get('/api/deals');
+  check('demo workspace has its own sample pipeline', r.status === 200 && r.data.length >= 5 && !r.data.some((d: any) => d.id === deal.id), r.data.length);
+  r = await partner.get('/api/export/workspace.json');
+  check('export includes deals, contacts and the log', r.data.deals?.length === 1 && r.data.contacts?.length >= 2 && r.data.interactions?.length >= 1, { deals: r.data.deals?.length, contacts: r.data.contacts?.length });
+  r = await partner.get('/api/export/deals.csv');
+  check('deals CSV export', r.status === 200 && String(r.data).includes('Brightside Plumbing'), String(r.data).slice(0, 200));
+  chat = await owner.lume('Which follow-ups are due today?');
+  const dealsText = chat.events.find((e) => e.type === 'done')?.message;
+  check('Lume reads the pipeline', Boolean(dealsText) && dealsText.sources.includes('Pipeline'), dealsText);
+  await owner.post('/api/deals', { title: 'SEO audit follow-up', clientId: leadId, service: 'other', stage: 'audit', idempotencyKey: 'e2e-deal-2' });
+  chat = await owner.lume('Summarise the pipeline');
+  const pipeMsg = chat.events.find((e) => e.type === 'done')?.message;
+  check('Lume links deals as records', pipeMsg?.refs.some((x: any) => x.type === 'deal' && x.href.includes('deal=')), pipeMsg?.refs);
+
   // ── Password reset ──
   section('Password reset');
   r = await maya.post('/api/auth/request-password-reset', { email: 'maya@lumera.test', redirectTo: '/reset-password' });
@@ -458,8 +540,12 @@ async function main() {
 
   // ── Time zones, DST, recurrence, failures ──
   section('Time zones, recurrence and failures');
+  // A fixed-date series that spans the Nov 1, 2026 US DST change, so the check
+  // doesn't depend on the day the tests run.
+  r = await owner.post('/api/events', { title: 'DST check', date: '2026-10-20', startTime: '09:30', endTime: '10:00', timezone: 'America/New_York', recurrence: { freq: 'weekly', interval: 1 }, idempotencyKey: 'e2e-event-dst' });
+  const dstId = r.data.eventId;
   r = await owner.get(`/api/events?from=2026-10-20&to=2026-11-20&tz=America/New_York`);
-  const dst = r.data.filter((o: any) => o.eventId === syncId);
+  const dst = r.data.filter((o: any) => o.eventId === dstId);
   check('weekly 09:30 stays 09:30 local across the DST change', dst.length >= 4 && dst.every((o: any) => nyTime(o.startsAt) === '09:30'), dst.map((o: any) => o.startsAt));
   check('…while its UTC time shifts by an hour', new Set(dst.map((o: any) => o.startsAt.slice(11, 16))).size === 2);
   r = await owner.get(`/api/events?from=${today}&to=${add(today, 20)}&tz=Asia/Tokyo`);

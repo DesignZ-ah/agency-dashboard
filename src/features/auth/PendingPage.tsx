@@ -1,14 +1,12 @@
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { AuthLayout } from './AuthLayout.tsx';
-import { Button, Field, Notice } from '../../components/ui.tsx';
-import { PinInput } from '../../components/PinInput.tsx';
+import { Button, Notice } from '../../components/ui.tsx';
 import { Icon } from '../../lib/icons.tsx';
-import { ApiRequestError, api, errorMessage } from '../../lib/api.ts';
+import { api, errorMessage } from '../../lib/api.ts';
 import { authClient } from '../../lib/auth.ts';
 import { keys } from '../../lib/queries.ts';
-import { detectTimeZone } from '../../lib/format.ts';
 import { ROLE_LABEL } from '../../../shared/permissions.ts';
 import type { Me } from '../../../shared/types.ts';
 
@@ -18,8 +16,6 @@ export function PendingPage({ me }: { me: Me }) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [code, setCode] = useState('');
-  const [codeError, setCodeError] = useState<string | null>(null);
 
   if (!me.profile.onboarded) return <Navigate to="/onboarding" replace />;
   if (me.workspace) return <Navigate to="/app" replace />;
@@ -39,23 +35,6 @@ export function PendingPage({ me }: { me: Me }) {
       navigate('/app', { replace: true });
     } catch (err) {
       setError(errorMessage(err));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const joinAsAdmin = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!/^\d{4}$/.test(code)) return setCodeError('Enter the four-digit admin code.');
-    setBusy('admin');
-    setCodeError(null);
-    try {
-      await api.post('/me/admin-access', { code, timezone: me.profile.timezone !== 'UTC' ? me.profile.timezone : detectTimeZone() });
-      await qc.invalidateQueries({ queryKey: keys.me });
-      navigate('/app', { replace: true });
-    } catch (err) {
-      setCode('');
-      setCodeError(err instanceof ApiRequestError && err.fields?.adminCode ? err.fields.adminCode : errorMessage(err));
     } finally {
       setBusy(null);
     }
@@ -91,18 +70,6 @@ export function PendingPage({ me }: { me: Me }) {
       }
     >
       {error && <Notice tone="danger">{error}</Notice>}
-      {me.adminCodeAvailable && (
-        <form className="setup-box" onSubmit={joinAsAdmin} noValidate>
-          <p className="form-section-title">One of the business owners?</p>
-          <p className="field-hint">Enter the admin code to join Lumera Creative as an admin. You’ll see everything your partner has added.</p>
-          <Field label="Admin code" htmlFor="admin-code" error={codeError ?? undefined}>
-            <PinInput id="admin-code" label="Admin code" value={code} onChange={setCode} autoComplete="off" invalid={Boolean(codeError)} describedBy={codeError ? 'admin-code-error' : undefined} />
-          </Field>
-          <Button type="submit" variant="primary" loading={busy === 'admin'} disabled={code.length !== 4}>
-            Join as admin
-          </Button>
-        </form>
-      )}
       {invites.length > 0 ? (
         <ul className="pending-invites">
           {invites.map((i) => (

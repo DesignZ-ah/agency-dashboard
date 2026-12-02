@@ -7,9 +7,10 @@ import { logActivity } from './activity.ts';
 import { assertMembers } from './members.ts';
 import { insertTask, notifyAssigned, type Actor, type TaskInput } from './tasks.ts';
 import { publish } from '../realtime.ts';
+import { clientCrmStats, insertContact, listContacts, listDeals, listInteractions, upsertPrimaryFromClientForm } from './crm.ts';
 import { addDays, todayIn } from '../../shared/dates.ts';
 import { STAGE_TEMPLATES, STAGES, type Stage } from '../../shared/templates.ts';
-import type { Client, ClientStatus, Project, ProjectStatus, TaskConflict } from '../../shared/types.ts';
+import type { Client, ClientDetail, ClientStatus, Project, ProjectStatus, TaskConflict } from '../../shared/types.ts';
 
 const P = schema.projects;
 const C = schema.clients;
@@ -28,10 +29,25 @@ export async function listClients(orgId: string, includeArchived = false): Promi
         .groupBy(P.clientId)
     : [];
   const byClient = new Map(counts.map((c) => [c.clientId, Number(c.n)]));
-  return rows.map((r) => toClient(r, byClient.get(r.id) ?? 0));
+  const crm = await clientCrmStats(orgId, rows.map((r) => r.id));
+  return rows.map((r) => toClient(r, byClient.get(r.id) ?? 0, crm.get(r.id)));
 }
 
-const toClient = (r: typeof C.$inferSelect, projectCount: number): Client => ({
+export async function getClient(orgId: string, id: string): Promise<Client> {
+  const [r] = await db.select().from(C).where(and(eq(C.orgId, orgId), eq(C.id, id)));
+  if (!r) throw notFound('That client');
+  const [{ n }] = await db.select({ n: count() }).from(P).where(eq(P.clientId, id));
+  const crm = await clientCrmStats(orgId, [id]);
+  return toClient(r, Number(n), crm.get(id));
+}
+
+export async function getClientDetail(orgId: string, id: string): Promise<ClientDetail> {
+  const client = await getClient(orgId, id);
+  const [contacts, deals, interactions] = await Promise.all([listContacts(orgId, id), listDeals(orgId, { clientId: id }), listInteractions(orgId, { clientId: id, limit: 200 })]);
+  return { ...client, contacts, deals, interactions };
+}
+
+const toClient = (r: typeof C.$inferSelect, projectCount: number, crm?: { openDeals: number; lastTouchAt: string | null }): Client => ({
   id: r.id,
   name: r.name,
   contactName: r.contactName,
@@ -41,6 +57,8 @@ const toClient = (r: typeof C.$inferSelect, projectCount: number): Client => ({
   status: r.status as ClientStatus,
   archived: r.archivedAt !== null,
   projectCount,
+  openDeals: crm?.openDeals ?? 0,
+  lastTouchAt: crm?.lastTouchAt ?? null,
   createdAt: r.createdAt.toISOString(),
   updatedAt: r.updatedAt.toISOString(),
 });
@@ -61,13 +79,14 @@ export async function createClient(actor: Actor, input: ClientInput): Promise<Cl
     const row = await db.transaction(async (tx) => {
       const [r] = await tx
         .insert(C)
-        .values({ orgId: actor.orgId, name: input.name, contactName: input.contactName ?? null, contactEmail: input.contactEmail ?? null, website: input.website ?? null, notes: input.notes ?? null, status: input.status ?? 'active', createdBy: actor.userId })
+        .values({ orgId: actor.orgId, name: input.name, website: input.website ?? null, notes: input.notes ?? null, status: input.status ?? 'active', createdBy: actor.userId })
         .returning();
+      if (input.contactName || input.contactEmail) await insertContact(tx, actor, r.id, { name: (input.contactName || input.contactEmail)!, email: input.contactEmail ?? null, isPrimary: true });
       await logActivity(tx, { orgId: actor.orgId, actorId: actor.userId, verb: 'created', entityType: 'client', entityId: r.id, summary: `added client ${input.name}` });
       return r;
     });
     publish(actor.orgId, { topics: ['clients', 'activity'], actorId: actor.userId });
-    return toClient(row, 0);
+    return getClient(actor.orgId, row.id);
   } catch (err) {
     if (isUniqueViolation(err, 'client_org_name_uq')) throw duplicateClient();
     throw err;
@@ -76,15 +95,18 @@ export async function createClient(actor: Actor, input: ClientInput): Promise<Cl
 
 export async function updateClient(actor: Actor, id: string, patch: Partial<ClientInput> & { archived?: boolean }): Promise<Client> {
   const set: Partial<typeof C.$inferInsert> = { updatedAt: new Date() };
-  for (const k of ['name', 'contactName', 'contactEmail', 'website', 'notes', 'status'] as const) if (patch[k] !== undefined) (set as Record<string, unknown>)[k] = patch[k];
+  for (const k of ['name', 'website', 'notes', 'status'] as const) if (patch[k] !== undefined) (set as Record<string, unknown>)[k] = patch[k];
   if (patch.archived !== undefined) set.archivedAt = patch.archived ? new Date() : null;
   try {
-    const [row] = await db.update(C).set(set).where(and(eq(C.orgId, actor.orgId), eq(C.id, id))).returning();
-    if (!row) throw notFound('That client');
-    await logActivity(db, { orgId: actor.orgId, actorId: actor.userId, verb: patch.archived ? 'archived' : 'updated', entityType: 'client', entityId: id, summary: `${patch.archived ? 'archived' : 'updated'} client ${row.name}` });
-    publish(actor.orgId, { topics: ['clients', 'projects', 'activity'], actorId: actor.userId });
-    const [{ n }] = await db.select({ n: count() }).from(P).where(eq(P.clientId, id));
-    return toClient(row, Number(n));
+    const row = await db.transaction(async (tx) => {
+      const [r] = await tx.update(C).set(set).where(and(eq(C.orgId, actor.orgId), eq(C.id, id))).returning();
+      if (!r) throw notFound('That client');
+      await upsertPrimaryFromClientForm(tx, actor, id, patch.contactName, patch.contactEmail);
+      await logActivity(tx, { orgId: actor.orgId, actorId: actor.userId, verb: patch.archived ? 'archived' : 'updated', entityType: 'client', entityId: id, summary: `${patch.archived ? 'archived' : 'updated'} client ${r.name}` });
+      return r;
+    });
+    publish(actor.orgId, { topics: ['clients', 'projects', 'deals', 'activity'], actorId: actor.userId });
+    return getClient(actor.orgId, row.id);
   } catch (err) {
     if (isUniqueViolation(err, 'client_org_name_uq')) throw duplicateClient();
     throw err;
@@ -96,6 +118,8 @@ export async function deleteClient(actor: Actor, id: string) {
   if (!row) throw notFound('That client');
   const [{ n }] = await db.select({ n: count() }).from(P).where(eq(P.clientId, id));
   if (Number(n) > 0) throw new ApiError(409, 'in_use', `${row.name} has ${n} project${Number(n) === 1 ? '' : 's'}. Archive the client instead so their history stays intact.`);
+  const [{ d }] = await db.select({ d: count() }).from(schema.deals).where(eq(schema.deals.clientId, id));
+  if (Number(d) > 0) throw new ApiError(409, 'in_use', `${row.name} has ${d} deal${Number(d) === 1 ? '' : 's'}. Archive the client instead so the sales history stays intact.`);
   await db.transaction(async (tx) => {
     await tx.delete(C).where(eq(C.id, id));
     await logActivity(tx, { orgId: actor.orgId, actorId: actor.userId, verb: 'deleted', entityType: 'client', entityId: id, summary: `deleted client ${row.name}` });
@@ -168,6 +192,7 @@ export interface ProjectInput {
   color: string;
   templates: Stage[];
   newClientName?: string;
+  dealId?: string;
   idempotencyKey?: string;
 }
 
@@ -190,6 +215,17 @@ export async function createProject(actor: Actor, tz: string, input: ProjectInpu
         clientId = c.id;
         await logActivity(tx, { orgId: actor.orgId, actorId: actor.userId, verb: 'created', entityType: 'client', entityId: c.id, summary: `added client ${input.newClientName}` });
       } else await assertClient(actor.orgId, clientId, tx as never);
+      // A project started from a won deal belongs to that deal's client.
+      let dealTitle: string | null = null;
+      if (input.dealId) {
+        const [deal] = await tx.select().from(schema.deals).where(and(eq(schema.deals.orgId, actor.orgId), eq(schema.deals.id, input.dealId))).for('update');
+        if (!deal) throw new ApiError(422, 'invalid', 'That deal isn’t in this workspace.', { fields: { dealId: 'Pick a deal from this workspace.' } });
+        if (deal.stage !== 'won') throw new ApiError(409, 'deal_not_won', 'Mark the deal as won before starting its project.');
+        if (deal.projectId) throw new ApiError(409, 'deal_has_project', 'This deal already has a project. Open it from the deal.');
+        if (clientId && clientId !== deal.clientId) throw new ApiError(422, 'invalid', 'The project must be for the deal’s client.', { fields: { clientId: 'Use the deal’s client.' } });
+        clientId = deal.clientId;
+        dealTitle = deal.title;
+      }
       if (input.leadId) await assertMembers(tx, actor.orgId, [input.leadId], 'leadId');
       const [p] = await tx
         .insert(P)
@@ -209,6 +245,10 @@ export async function createProject(actor: Actor, tz: string, input: ProjectInpu
         })
         .returning({ id: P.id });
       await logActivity(tx, { orgId: actor.orgId, actorId: actor.userId, verb: 'created', entityType: 'project', entityId: p.id, summary: `created project ${input.name}` });
+      if (input.dealId) {
+        await tx.update(schema.deals).set({ projectId: p.id, version: sql`${schema.deals.version} + 1`, updatedBy: actor.userId, updatedAt: new Date() }).where(eq(schema.deals.id, input.dealId));
+        await logActivity(tx, { orgId: actor.orgId, actorId: actor.userId, verb: 'updated', entityType: 'deal', entityId: input.dealId, summary: `started project ${input.name} for ${dealTitle}` });
+      }
       let tasksCreated = 0;
       const assigned: { id: string; title: string; users: string[] }[] = [];
       const ordered = STAGES.map((s) => s.value).filter((s) => input.templates.includes(s));
@@ -233,13 +273,13 @@ export async function createProject(actor: Actor, tz: string, input: ProjectInpu
       if (isUniqueViolation(err, 'client_org_name_uq')) throw duplicateClient();
       throw err;
     });
-  publish(actor.orgId, { topics: ['projects', 'clients', 'tasks', 'activity'], actorId: actor.userId });
+  publish(actor.orgId, { topics: ['projects', 'clients', 'tasks', 'activity', ...(input.dealId ? (['deals'] as const) : [])], actorId: actor.userId });
   if (result.assigned.length && input.leadId && input.leadId !== actor.userId)
     await notifyAssigned(actor, result.assigned[0].id, `${result.tasksCreated} starter tasks for ${input.name}`, [input.leadId]);
   return { project: await getProject(actor.orgId, tz, result.id), tasksCreated: result.tasksCreated };
 }
 
-type ProjectChanges = Partial<Omit<ProjectInput, 'templates' | 'newClientName' | 'idempotencyKey'>>;
+type ProjectChanges = Partial<Omit<ProjectInput, 'templates' | 'newClientName' | 'dealId' | 'idempotencyKey'>>;
 
 export async function updateProject(actor: Actor, tz: string, id: string, changes: ProjectChanges, base: Record<string, unknown>): Promise<Project> {
   await db.transaction(async (tx) => {

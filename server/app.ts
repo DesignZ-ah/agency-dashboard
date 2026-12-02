@@ -12,6 +12,7 @@ import { auth, CLIENT_IP_HEADER } from './auth/auth.ts';
 import { clientIp } from './clientIp.ts';
 import { csrfGuard, requireUser, requireWorkspace, type AppEnv } from './auth/context.ts';
 import { writeLimit } from './ratelimit.ts';
+import { connectionRoutes } from './routes/connections.ts';
 import { publicRoutes } from './routes/public.ts';
 import { account } from './routes/account.ts';
 import { workspace } from './routes/workspace.ts';
@@ -21,6 +22,7 @@ import { projects, clients } from './routes/projects.ts';
 import { profit } from './routes/profit.ts';
 import { lume } from './routes/lume.ts';
 import { notes } from './routes/notes.ts';
+import { clientCrm, contacts, deals, interactions } from './routes/crm.ts';
 
 /** The web app is served from another origin (e.g. GitHub Pages) and calls this API across origins. */
 export const CROSS_ORIGIN = APP_ORIGIN !== new URL(API_URL).origin;
@@ -56,7 +58,7 @@ if (CROSS_ORIGIN) {
     cors({
       origin: APP_ORIGIN,
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowHeaders: ['Content-Type', 'Authorization', 'X-Lumera-Client'],
+      allowHeaders: ['Content-Type', 'Authorization', 'X-Lumera-Client', 'X-Lumera-Invitation'],
       exposeHeaders: ['set-auth-token', 'Content-Disposition'],
       maxAge: 7200,
     }),
@@ -111,7 +113,12 @@ member.route('/tasks', tasks);
 member.route('/events', calendar);
 member.route('/projects', projects);
 member.route('/clients', clients);
+member.route('/clients', clientCrm);
+member.route('/deals', deals);
+member.route('/contacts', contacts);
+member.route('/interactions', interactions);
 member.route('/profit', profit);
+member.route('/lume/connections', connectionRoutes);
 member.route('/lume', lume);
 member.route('/notes', notes);
 app.route('/api', member);

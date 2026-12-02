@@ -8,10 +8,13 @@ import { db, schema } from '../db/client.ts';
 import { ApiError } from '../http.ts';
 import { listTasks, getTaskDetail, type Actor } from '../services/tasks.ts';
 import { listOccurrences, eventHref } from '../services/events.ts';
-import { listProjects, getProject, listClients } from '../services/projects.ts';
+import { listProjects, getProject, listClients, getClientDetail } from '../services/projects.ts';
 import { listEntries, monthSummary, history } from '../services/profit.ts';
 import { listMembers } from '../services/members.ts';
 import { listNotes } from '../services/notes.ts';
+import { connections, readConnection } from './connections.ts';
+import { listDeals, listInteractions, pipelineSummary } from '../services/crm.ts';
+import { serviceLabel, sourceLabel, stageLabel } from '../../shared/crm.ts';
 import { proposeAction } from './actions.ts';
 import { can, type PermissionContext, type Role } from '../../shared/permissions.ts';
 import { addDays, diffDays, formatInstant, formatISO, formatMonth, isISODate, monthKey } from '../../shared/dates.ts';
@@ -105,6 +108,10 @@ const str = (description: string) => ({ type: 'string', description });
 const date = (description: string) => ({ type: 'string', description: `${description} (YYYY-MM-DD)` });
 
 export const TOOLS: Anthropic.Tool[] = [
+  { name: 'list_connections', description: 'List the external MCP accounts connected by this person, when they ask about external data.',
+    input_schema: { type: 'object', properties: {}, additionalProperties: false } },
+  { name: 'read_connection', description: 'Use only when the person asks to look up information in this named external service. Omit tool to discover allowed read tools and their input schemas. Then supply the tool and its arguments. Never forward unrelated workspace records or information from another service.',
+    input_schema: { type: 'object', properties: { provider: str('Connected service ID'), tool: str('Exact read tool name'), args: { type: 'object' } }, required: ['provider'], additionalProperties: false } },
   {
     name: 'list_tasks',
     description:
@@ -152,6 +159,22 @@ export const TOOLS: Anthropic.Tool[] = [
     name: 'list_clients',
     description: 'Clients of the agency with contact details and number of projects.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'list_deals',
+    description:
+      'Sales pipeline deals with client, stage (New lead, Contacted, Audit sent, Proposal sent, Won, Lost), service, quoted value, owner, next step and follow-up date, plus pipeline totals calculated by the app. "open" = not yet won or lost; "follow_ups" = open deals whose follow-up is today or overdue. With client_id, also returns the latest logged calls, emails, texts and meetings with that client.',
+    input_schema: {
+      type: 'object',
+      properties: { filter: { type: 'string', enum: ['open', 'follow_ups', 'won', 'lost', 'all'] }, client_id: str('Only deals with this client') },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_client',
+    description:
+      'Everything about one client: contacts (names, emails, phones, roles, contact ids), deals (stage, quote, owner, next step, follow-up, deal ids), the call/email/text/meeting log with dates, projects and notes. Use for client summaries and before drafting an email, Slack reply or folder suggestion about a client. Pass client_id, or the client name if you do not know the id.',
+    input_schema: { type: 'object', properties: { client_id: str('Client id'), name: str('Client name, when the id is unknown') }, additionalProperties: false },
   },
   {
     name: 'list_members',
@@ -256,6 +279,24 @@ export const TOOLS: Anthropic.Tool[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'propose_log_interaction',
+    description:
+      "Propose adding an entry to a client's call/email/text/meeting log, e.g. after the person says they sent an email you drafted or had a call. Optionally sets the deal's next follow-up date (needs deal_id). Nothing is saved until the person confirms. Never use this to claim a message was sent: it only records what the person tells you happened.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        client_id: str('Client id from get_client or list_clients'),
+        deal_id: str('Optional deal id with this client'),
+        contact_id: str('Optional contact id with this client'),
+        kind: { type: 'string', enum: ['call', 'email', 'text', 'meeting', 'note'] },
+        summary: str('What happened, in one to three sentences. For an email, the subject and the gist.'),
+        follow_up_on: date('Optional next follow-up date for the deal'),
+      },
+      required: ['client_id', 'kind', 'summary'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 // ─── Execution ───────────────────────────────────────────────────────────
@@ -275,6 +316,8 @@ const inputs = {
   list_projects: z.object({ status: z.enum(['open', 'all', 'completed']).optional() }),
   get_project: z.object({ project_id: z.string().uuid() }),
   list_clients: z.object({}),
+  get_client: z.object({ client_id: z.string().uuid().optional(), name: z.string().trim().min(1).max(120).optional() }),
+  list_deals: z.object({ filter: z.enum(['open', 'follow_ups', 'won', 'lost', 'all']).optional(), client_id: z.string().uuid().optional() }),
   list_members: z.object({}),
   list_notes: z.object({ query: z.string().max(100).optional(), limit: z.number().int().min(1).max(30).optional() }),
   get_profit_summary: z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional() }),
@@ -300,6 +343,14 @@ export async function runTool(ctx: LumeCtx, name: string, rawInput: unknown): Pr
 
 async function dispatch(ctx: LumeCtx, name: string, raw: unknown): Promise<unknown> {
   switch (name) {
+    case 'list_connections':
+      return (await connections(ctx)).filter(p => p.connected).map(({ id, label }) => ({ id, label }));
+    case 'read_connection': {
+      const input = z.object({ provider: z.string(), tool: z.string().optional(), args: z.record(z.string(), z.unknown()).optional() }).parse(raw);
+      const result = await readConnection(ctx, input.provider, input.tool, input.args);
+      if (input.tool) touched(ctx, input.provider);
+      return result;
+    }
     case 'list_tasks': {
       const i = inputs.list_tasks.parse(raw);
       touched(ctx, 'Tasks');
@@ -372,12 +423,117 @@ async function dispatch(ctx: LumeCtx, name: string, raw: unknown): Promise<unkno
       const clients = await listClients(ctx.orgId);
       return {
         clients: clients.map((c) => ({
-          ref: remember(ctx, { type: 'client', id: c.id, title: c.name, href: `/app/clients?client=${c.id}` }),
+          ref: remember(ctx, { type: 'client', id: c.id, title: c.name, href: `/app/clients/${c.id}` }),
           name: c.name,
           status: c.status,
           contact: c.contactName,
           projects: c.projectCount,
+          open_deals: c.openDeals,
+          last_contacted: c.lastTouchAt ? formatInstant(c.lastTouchAt, ctx.tz, { month: 'short', day: 'numeric' }) : 'never',
         })),
+      };
+    }
+    case 'get_client': {
+      const i = inputs.get_client.parse(raw);
+      touched(ctx, 'Clients');
+      let id = i.client_id;
+      if (!id) {
+        if (!i.name) throw new ToolInputError('Give client_id or name.');
+        const all = await listClients(ctx.orgId);
+        const want = i.name.toLowerCase();
+        const matches = all.filter((c) => c.name.toLowerCase() === want).concat(all.filter((c) => c.name.toLowerCase() !== want && c.name.toLowerCase().includes(want)));
+        if (!matches.length) throw new ToolInputError(`No client called “${i.name}”. Use list_clients to see the names.`);
+        if (matches.length > 1 && matches[0].name.toLowerCase() !== want) return { ambiguous: true, candidates: matches.slice(0, 8).map((c) => ({ id: c.id, name: c.name })) };
+        id = matches[0].id;
+      }
+      let detail;
+      try {
+        detail = await getClientDetail(ctx.orgId, id);
+      } catch {
+        throw new ToolInputError(`No client with id ${id}. Use list_clients to find it.`);
+      }
+      touched(ctx, 'Pipeline');
+      const projects = await db.select({ id: schema.projects.id, name: schema.projects.name, status: schema.projects.status, dueDate: schema.projects.dueDate }).from(schema.projects).where(and(eq(schema.projects.orgId, ctx.orgId), eq(schema.projects.clientId, id)));
+      return {
+        client: remember(ctx, { type: 'client', id: detail.id, title: detail.name, href: `/app/clients/${detail.id}` }),
+        client_id: detail.id,
+        name: detail.name,
+        status: detail.status,
+        website: detail.website ?? undefined,
+        notes: detail.notes?.slice(0, 1500) ?? undefined,
+        contacts: detail.contacts.map((k) => ({ contact_id: k.id, name: k.name, email: k.email ?? undefined, phone: k.phone ?? undefined, role: k.role ?? undefined, primary: k.isPrimary || undefined })),
+        deals: detail.deals.map((d) => ({
+          ref: remember(ctx, { type: 'deal', id: d.id, title: d.title, href: `/app/pipeline?deal=${d.id}`, subtitle: d.clientName }),
+          deal_id: d.id,
+          title: d.title,
+          stage: stageLabel(d.stage),
+          service: serviceLabel(d.service),
+          value: d.valueCents === null ? 'no quote yet' : `${formatCents(d.valueCents)}${d.billing === 'monthly' ? ' per month' : ' one time'}`,
+          owner: d.ownerId ? (ctx.memberNames.get(d.ownerId) ?? 'former member') : 'unassigned',
+          contact: d.contactName ?? undefined,
+          next_step: d.nextStep ?? undefined,
+          follow_up: d.stage === 'won' || d.stage === 'lost' || !d.followUpOn ? undefined : dueLabel(d.followUpOn, ctx.today),
+          won_on: d.stage === 'won' && d.closedAt ? formatInstant(d.closedAt, ctx.tz, { month: 'short', day: 'numeric', year: 'numeric' }) : undefined,
+          lost_reason: d.lostReason ?? undefined,
+        })),
+        log: detail.interactions.slice(0, 25).map((l) => ({
+          kind: l.kind,
+          when: formatInstant(l.occurredAt, ctx.tz, { month: 'short', day: 'numeric', year: 'numeric' }),
+          by: ctx.memberNames.get(l.createdBy ?? '') ?? 'former member',
+          with: l.contactName ?? undefined,
+          deal: l.dealTitle ?? undefined,
+          summary: l.summary.slice(0, 800),
+        })),
+        log_entries_total: detail.interactions.length,
+        projects: projects.map((p) => ({ ref: remember(ctx, { type: 'project', id: p.id, title: p.name, href: `/app/projects/${p.id}` }), status: p.status, due: p.dueDate ?? undefined })),
+      };
+    }
+    case 'list_deals': {
+      const i = inputs.list_deals.parse(raw);
+      touched(ctx, 'Pipeline');
+      const filter = i.filter ?? 'open';
+      const deals = await listDeals(ctx.orgId, {
+        clientId: i.client_id,
+        open: filter === 'open',
+        followUpBy: filter === 'follow_ups' ? ctx.today : undefined,
+        stage: filter === 'won' || filter === 'lost' ? filter : undefined,
+        limit: 60,
+      });
+      const totals = await pipelineSummary(ctx.orgId, ctx.today, `${ctx.today.slice(0, 7)}-01`, ctx.tz);
+      const log = i.client_id ? await listInteractions(ctx.orgId, { clientId: i.client_id, limit: 15 }) : [];
+      return {
+        totals_calculated_by_app: {
+          open_deals: totals.openCount,
+          open_one_time_value: formatCents(totals.openOneTimeCents),
+          open_monthly_value: formatCents(totals.openMonthlyCents),
+          won_this_month: totals.wonThisMonthCount,
+          won_this_month_one_time: formatCents(totals.wonThisMonthOneTimeCents),
+          won_this_month_monthly: formatCents(totals.wonThisMonthMonthlyCents),
+          follow_ups_due: totals.followUpsDue,
+        },
+        count: deals.length,
+        deals: deals.map((d) => ({
+          ref: remember(ctx, { type: 'deal', id: d.id, title: d.title, href: `/app/pipeline?deal=${d.id}`, subtitle: d.clientName }),
+          client: remember(ctx, { type: 'client', id: d.clientId, title: d.clientName, href: `/app/clients/${d.clientId}` }),
+          stage: stageLabel(d.stage),
+          service: serviceLabel(d.service),
+          value: d.valueCents === null ? 'no quote yet' : `${formatCents(d.valueCents)}${d.billing === 'monthly' ? ' per month' : ' one time'}`,
+          owner: d.ownerId ? (ctx.memberNames.get(d.ownerId) ?? 'former member') : 'unassigned',
+          contact: d.contactName ?? undefined,
+          source: sourceLabel(d.source),
+          next_step: d.nextStep ?? undefined,
+          follow_up: d.stage === 'won' || d.stage === 'lost' || !d.followUpOn ? undefined : dueLabel(d.followUpOn, ctx.today),
+          lost_reason: d.lostReason ?? undefined,
+        })),
+        recent_contact_log: log.length
+          ? log.map((l) => ({
+              kind: l.kind,
+              when: formatInstant(l.occurredAt, ctx.tz, { month: 'short', day: 'numeric' }),
+              by: ctx.memberNames.get(l.createdBy ?? '') ?? 'former member',
+              with: l.contactName ?? undefined,
+              summary: l.summary.slice(0, 600),
+            }))
+          : undefined,
       };
     }
     case 'list_members': {
@@ -441,7 +597,8 @@ async function dispatch(ctx: LumeCtx, name: string, raw: unknown): Promise<unkno
     case 'propose_create_task':
     case 'propose_update_task':
     case 'propose_create_event':
-    case 'propose_task_list': {
+    case 'propose_task_list':
+    case 'propose_log_interaction': {
       const action = await proposeAction(ctx, name, raw);
       ctx.actions.push(action);
       return {

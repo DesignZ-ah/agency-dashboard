@@ -15,6 +15,8 @@ export const ICON_MAP = {
   projectsActive: 'folder-with-files-bold',
   clients: 'case-round-linear',
   clientsActive: 'case-round-bold',
+  pipeline: 'graph-up-linear',
+  pipelineActive: 'graph-up-bold',
   profit: 'wallet-money-linear',
   profitActive: 'wallet-money-bold',
   team: 'users-group-rounded-linear',

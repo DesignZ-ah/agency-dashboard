@@ -44,7 +44,7 @@ async function buildCtx(c: Context<AppEnv>, page = 'other', tzOverride?: string)
 
 lume.get('/status', async (c) => {
   const usage = await usageToday(c.get('org').id, c.get('user').id, tzOf(c));
-  return c.json({ mode: lumeConfig.mode, model: lumeConfig.mode === 'live' ? lumeConfig.model : null, usage });
+  return c.json({ mode: lumeConfig.mode, model: lumeConfig.mode === 'live' ? lumeConfig.model : null, sonnetModel: lumeConfig.mode === 'live' ? lumeConfig.sonnetModel : null, usage });
 });
 
 lume.get('/briefing', async (c) => {
@@ -82,7 +82,7 @@ lume.post('/chat', async (c) => {
       pending = pending.then(() => stream.writeSSE({ data: JSON.stringify(e) })).catch(() => {});
     };
     try {
-      await runTurn({ ctx, message: input.message, conversationId: input.conversationId, retryOf: input.retryOf, send, signal: abort.signal });
+      await runTurn({ ctx, message: input.message, conversationId: input.conversationId, retryOf: input.retryOf, model: input.model, send, signal: abort.signal });
     } catch (err) {
       const e = err instanceof ApiError ? err : new ApiError(500, 'lume_error', 'Lume ran into an unexpected problem. Please try again.', { retryable: true });
       send({ type: 'error', code: e.code, message: e.message, retryable: Boolean(e.extra.retryable) });

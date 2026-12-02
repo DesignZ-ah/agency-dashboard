@@ -2,8 +2,9 @@
 import type { Permission, Role } from './permissions.ts';
 import type { Recurrence } from './recurrence.ts';
 import type { Stage } from './templates.ts';
+import type { DealBilling, DealService, DealSource, DealStage, InteractionKind } from './crm.ts';
 
-export type { Permission, Role, Recurrence, Stage };
+export type { Permission, Role, Recurrence, Stage, DealBilling, DealService, DealSource, DealStage, InteractionKind };
 
 export interface ApiErrorBody {
   error: {
@@ -71,10 +72,8 @@ export interface Me {
   workspaces: OrgSummary[];
   workspace: Workspace | null;
   pendingInvitations: PendingInvitation[];
-  /** Not yet an owner or admin of the company workspace, so the admin code would help. */
-  adminCodeAvailable: boolean;
   locked: boolean;
-  lume: { mode: LumeMode; model: string | null };
+  lume: { mode: LumeMode; model: string | null; sonnetModel?: string | null };
 }
 
 export interface NotificationPreferences {
@@ -117,8 +116,83 @@ export interface Client {
   status: ClientStatus;
   archived: boolean;
   projectCount: number;
+  /** Open (not won or lost) deals with this client. */
+  openDeals: number;
+  /** Most recent logged call, email, text, meeting or note. */
+  lastTouchAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+// ─── CRM ─────────────────────────────────────────────────────────────────
+
+export interface Contact {
+  id: string;
+  clientId: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  role: string | null;
+  isPrimary: boolean;
+  createdAt: string;
+}
+
+export interface Deal {
+  id: string;
+  clientId: string;
+  clientName: string;
+  contactId: string | null;
+  contactName: string | null;
+  title: string;
+  service: DealService;
+  stage: DealStage;
+  valueCents: number | null;
+  billing: DealBilling;
+  source: DealSource;
+  ownerId: string | null;
+  nextStep: string | null;
+  followUpOn: string | null;
+  lostReason: string | null;
+  closedAt: string | null;
+  projectId: string | null;
+  version: number;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Interaction {
+  id: string;
+  clientId: string;
+  clientName: string;
+  dealId: string | null;
+  dealTitle: string | null;
+  contactId: string | null;
+  contactName: string | null;
+  kind: InteractionKind;
+  summary: string;
+  occurredAt: string;
+  createdBy: string | null;
+  createdAt: string;
+}
+
+export interface PipelineSummary {
+  /** Open deals' one-time value and monthly value, in cents. */
+  openOneTimeCents: number;
+  openMonthlyCents: number;
+  openCount: number;
+  /** Won since the first of this month (viewer's time zone). */
+  wonThisMonthCount: number;
+  wonThisMonthOneTimeCents: number;
+  wonThisMonthMonthlyCents: number;
+  /** Open deals whose follow-up date is today or earlier. */
+  followUpsDue: number;
+}
+
+export interface ClientDetail extends Client {
+  contacts: Contact[];
+  deals: Deal[];
+  interactions: Interaction[];
 }
 
 export type ProjectStatus = 'planned' | 'active' | 'on_hold' | 'completed' | 'archived';
@@ -301,7 +375,7 @@ export interface NotificationItem {
 
 // ─── Lume ────────────────────────────────────────────────────────────────
 
-export type RecordType = 'task' | 'event' | 'project' | 'client' | 'profit' | 'note';
+export type RecordType = 'task' | 'event' | 'project' | 'client' | 'profit' | 'note' | 'deal';
 export interface RecordRef {
   type: RecordType;
   id: string;
@@ -311,7 +385,7 @@ export interface RecordRef {
   subtitle?: string;
 }
 
-export type ActionKind = 'create_task' | 'update_task' | 'create_event' | 'create_tasks';
+export type ActionKind = 'create_task' | 'update_task' | 'create_event' | 'create_tasks' | 'log_interaction';
 export type ActionStatus = 'proposed' | 'confirmed' | 'cancelled' | 'failed';
 
 export interface ProposedTask {
@@ -355,7 +429,21 @@ export type ActionPayload =
   | { kind: 'create_task'; task: ProposedTask }
   | { kind: 'create_tasks'; projectId: string | null; tasks: ProposedTask[] }
   | { kind: 'update_task'; update: ProposedTaskUpdate }
-  | { kind: 'create_event'; event: ProposedEvent };
+  | { kind: 'create_event'; event: ProposedEvent }
+  | { kind: 'log_interaction'; log: ProposedLog };
+
+/** A call, email, text, meeting or note Lume prepared for the client's log. */
+export interface ProposedLog {
+  clientId: string;
+  clientName: string;
+  dealId: string | null;
+  dealTitle: string | null;
+  contactId: string | null;
+  contactName: string | null;
+  kind: InteractionKind;
+  summary: string;
+  followUpOn: string | null;
+}
 
 export interface ActionWarning {
   code: 'conflict' | 'duplicate' | 'past_date' | 'stale';
@@ -383,6 +471,8 @@ export interface LumeMessage {
   retrievedAt: string | null;
   actionIds: string[];
   error: { code: string; message: string; retryable: boolean } | null;
+  /** The Claude model that wrote this answer (null for demo answers and questions). */
+  model: string | null;
 }
 
 export interface LumeConversationSummary {
@@ -399,7 +489,7 @@ export interface LumeConversation {
 }
 
 export type LumeStreamEvent =
-  | { type: 'start'; conversationId: string; messageId: string; userMessageId: string; demo: boolean }
+  | { type: 'start'; conversationId: string; messageId: string; userMessageId: string; demo: boolean; model: string | null; modelLabel: string | null }
   | { type: 'status'; label: string }
   | { type: 'delta'; text: string }
   | { type: 'refs'; refs: RecordRef[] }

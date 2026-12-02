@@ -16,6 +16,7 @@ import {
   boolean,
   check,
   date,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -195,7 +196,7 @@ export const invitations = pgTable(
     createdAt: created(),
   },
   (t) => [
-    check('invitation_role_chk', sql`${t.role} in ('admin', 'member')`),
+    check('invitation_role_chk', sql`${t.role} in ('owner', 'admin', 'member')`),
     check('invitation_email_chk', sql`${t.email} = lower(${t.email})`),
     uniqueIndex('invitation_open_uq')
       .on(t.orgId, t.email)
@@ -272,6 +273,113 @@ export const projects = pgTable(
     check('project_name_chk', sql`char_length(${t.name}) between 1 and 120`),
     index('project_org_status_idx').on(t.orgId, t.status),
     index('project_client_idx').on(t.clientId),
+  ],
+);
+
+// ─── CRM: contacts, deals, interactions ──────────────────────────────────
+
+/**
+ * People at a client. The primary contact's name and email are mirrored on
+ * clients.contact_name / contact_email so list views and exports keep working.
+ */
+export const contacts = pgTable(
+  'contacts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    clientId: uuid('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    email: text('email'),
+    phone: text('phone'),
+    role: text('role'),
+    isPrimary: boolean('is_primary').notNull().default(false),
+    createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => [
+    check('contact_name_chk', sql`char_length(${t.name}) between 1 and 120`),
+    uniqueIndex('contact_primary_uq').on(t.clientId).where(sql`${t.isPrimary}`),
+    index('contact_client_idx').on(t.clientId),
+  ],
+);
+
+/** Sales opportunities moving through the agency's pipeline. Money is integer cents. */
+export const deals = pgTable(
+  'deals',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    clientId: uuid('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    contactId: uuid('contact_id').references(() => contacts.id, { onDelete: 'set null' }),
+    title: text('title').notNull(),
+    service: text('service').notNull().default('website'),
+    stage: text('stage').notNull().default('new'),
+    valueCents: bigint('value_cents', { mode: 'number' }),
+    billing: text('billing').notNull().default('one_time'),
+    source: text('source').notNull().default('other'),
+    ownerId: text('owner_id').references(() => user.id, { onDelete: 'set null' }),
+    nextStep: text('next_step'),
+    followUpOn: date('follow_up_on', { mode: 'string' }),
+    lostReason: text('lost_reason'),
+    closedAt: ts('closed_at'),
+    /** The project started from this deal once it was won. */
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'set null' }),
+    idempotencyKey: text('idempotency_key'),
+    version: integer('version').notNull().default(1),
+    createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+    updatedBy: text('updated_by').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => [
+    uniqueIndex('deal_idempotency_uq').on(t.orgId, t.idempotencyKey),
+    check('deal_title_chk', sql`char_length(${t.title}) between 1 and 160`),
+    check('deal_stage_chk', sql`${t.stage} in ('new', 'contacted', 'audit', 'proposal', 'won', 'lost')`),
+    check('deal_service_chk', sql`${t.service} in ('website', 'receptionist', 'text_back', 'crm', 'follow_up', 'other')`),
+    check('deal_billing_chk', sql`${t.billing} in ('one_time', 'monthly')`),
+    check('deal_source_chk', sql`${t.source} in ('website_audit', 'referral', 'outreach', 'other')`),
+    check('deal_value_chk', sql`${t.valueCents} is null or (${t.valueCents} >= 0 and ${t.valueCents} <= 100000000)`),
+    check('deal_closed_chk', sql`(${t.stage} in ('won', 'lost')) = (${t.closedAt} is not null)`),
+    index('deal_org_stage_idx').on(t.orgId, t.stage),
+    index('deal_org_follow_idx').on(t.orgId, t.followUpOn),
+    index('deal_client_idx').on(t.clientId),
+    uniqueIndex('deal_project_uq').on(t.projectId),
+  ],
+);
+
+/** Logged touchpoints with a client: calls, emails, texts, meetings, notes. */
+export const interactions = pgTable(
+  'interactions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    clientId: uuid('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    dealId: uuid('deal_id').references(() => deals.id, { onDelete: 'set null' }),
+    contactId: uuid('contact_id').references(() => contacts.id, { onDelete: 'set null' }),
+    kind: text('kind').notNull(),
+    summary: text('summary').notNull(),
+    occurredAt: ts('occurred_at').notNull().defaultNow(),
+    createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: created(),
+  },
+  (t) => [
+    check('interaction_kind_chk', sql`${t.kind} in ('call', 'email', 'text', 'meeting', 'note')`),
+    check('interaction_summary_chk', sql`char_length(${t.summary}) between 1 and 4000`),
+    index('interaction_client_idx').on(t.clientId, t.occurredAt),
+    index('interaction_deal_idx').on(t.dealId),
   ],
 );
 
@@ -559,7 +667,7 @@ export const lumeActions = pgTable(
     resolvedAt: ts('resolved_at'),
   },
   (t) => [
-    check('lume_action_kind_chk', sql`${t.kind} in ('create_task', 'update_task', 'create_event', 'create_tasks')`),
+    check('lume_action_kind_chk', sql`${t.kind} in ('create_task', 'update_task', 'create_event', 'create_tasks', 'log_interaction')`),
     check('lume_action_status_chk', sql`${t.status} in ('proposed', 'confirmed', 'cancelled', 'failed')`),
     index('lume_action_conv_idx').on(t.conversationId),
   ],
@@ -702,3 +810,14 @@ export const avatars = pgTable(
   },
   (t) => [check('avatar_mime_chk', sql`${t.mime} in ('image/webp', 'image/jpeg', 'image/png')`), check('avatar_size_chk', sql`char_length(${t.data}) <= 700000`)],
 );
+
+export const mcpConnections = pgTable('mcp_connections', {
+  orgId: uuid('org_id').notNull(),
+  userId: text('user_id').notNull(),
+  provider: text('provider').notNull(),
+  endpoint: text('endpoint').notNull(),
+  credential: text('credential').notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.orgId, t.userId, t.provider] }),
+  foreignKey({ columns: [t.orgId, t.userId], foreignColumns: [memberships.orgId, memberships.userId] }).onDelete('cascade'),
+]);

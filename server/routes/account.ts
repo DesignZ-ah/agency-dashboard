@@ -1,5 +1,5 @@
 // The signed-in person's account: profile, onboarding, preferences, quick
-// unlock PIN, workspace switching, the admin code and accepting invitations.
+// unlock PIN, workspace switching, and accepting invitations.
 import { Hono } from 'hono';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -11,12 +11,11 @@ import { loadProfile, requireUser, resolveMembership, sessionIsLocked, type AppE
 import { auth } from '../auth/auth.ts';
 import { hashPin, verifyPin, MAX_PIN_ATTEMPTS } from '../auth/pin.ts';
 import { verifyPassword } from 'better-auth/crypto';
-import { acceptById, acceptByToken, checkAdminCode, grantAdminAccess, pendingInvitationsFor } from '../services/workspace.ts';
-import { clientIp } from '../clientIp.ts';
+import { acceptById, acceptByToken, pendingInvitationsFor } from '../services/workspace.ts';
 import { avatarUrl } from '../services/members.ts';
 import { enforce } from '../ratelimit.ts';
 import { log } from '../log.ts';
-import { adminAccessSchema, onboardingSchema, preferencesSchema, profileSchema, securitySchema, setPinSchema, unlockSchema } from '../../shared/schemas.ts';
+import { onboardingSchema, preferencesSchema, profileSchema, securitySchema, setPinSchema, unlockSchema } from '../../shared/schemas.ts';
 import { permissionsFor } from '../../shared/permissions.ts';
 import type { Me, NotificationPreferences } from '../../shared/types.ts';
 
@@ -68,9 +67,8 @@ account.get('/me', async (c) => {
         }
       : null,
     pendingInvitations: invites,
-    adminCodeAvailable: !m?.all.some((r) => !r.org.isDemo && r.role !== 'member'),
     locked,
-    lume: { mode: lumeConfig.mode, model: lumeConfig.mode === 'live' ? lumeConfig.model : null },
+    lume: { mode: lumeConfig.mode, model: lumeConfig.mode === 'live' ? lumeConfig.model : null, sonnetModel: lumeConfig.mode === 'live' ? lumeConfig.sonnetModel : null },
   };
   return c.json(me);
 });
@@ -194,17 +192,6 @@ account.post('/me/active-workspace', async (c) => {
   if (!m || m.org.id !== orgId) throw new ApiError(403, 'forbidden', 'You’re not a member of that workspace.');
   await db.update(schema.profiles).set({ activeOrgId: orgId }).where(eq(schema.profiles.userId, user.id));
   return c.json({ ok: true });
-});
-
-/** For the business owners: the admin code joins the company workspace as an admin. */
-account.post('/me/admin-access', async (c) => {
-  const user = c.get('user');
-  const input = await readJson(c, adminAccessSchema);
-  await checkAdminCode(input.code, clientIp(c));
-  const profile = c.get('profile');
-  const timezone = input.timezone ?? profile.timezone;
-  if (!profile.onboardedAt) await db.update(schema.profiles).set({ timezone, onboardedAt: new Date() }).where(eq(schema.profiles.userId, user.id));
-  return c.json(await grantAdminAccess(user, timezone));
 });
 
 account.post('/invites/:token/accept', async (c) => {

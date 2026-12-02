@@ -79,7 +79,10 @@ if (isProd && demoSetting === 'on') problems.push('LUME_DEMO_MODE=on is not allo
 export const lumeConfig = {
   /** live: Claude via ANTHROPIC_API_KEY. demo: development-only scripted answers over real records. */
   mode: (hasKey && demoSetting !== 'on' ? 'live' : !isProd && demoSetting !== 'off' ? 'demo' : 'unconfigured') as 'live' | 'demo' | 'unconfigured',
-  model: process.env.LUME_MODEL ?? 'claude-opus-5',
+  /** Default for chat and daily briefings. */
+  model: process.env.LUME_MODEL || 'claude-haiku-5-5',
+  /** Used only for a message where someone asks for Sonnet ("Use Sonnet for this"). */
+  sonnetModel: process.env.LUME_SONNET_MODEL || 'claude-sonnet-5-5',
   effort: (process.env.LUME_EFFORT ?? 'medium') as 'low' | 'medium' | 'high' | 'xhigh' | 'max',
   maxOutputTokens: int('LUME_MAX_OUTPUT_TOKENS', 4096),
   requestTimeoutMs: int('LUME_TIMEOUT_MS', 90_000),
@@ -90,18 +93,6 @@ export const lumeConfig = {
   /** Requests per person per minute. */
   perMinute: int('LUME_REQUESTS_PER_MINUTE', 8),
 };
-
-// ─── Admin sign-up code ──────────────────────────────────────────────────
-// Four digits the business owners share privately. Signing up with the
-// "Admin" switch and this code joins the company workspace as an admin (the
-// very first person creates the workspace and becomes its owner). Everyone
-// else needs an invitation. The built-in code is for local development: it
-// is published with the source, so a live site must set its own.
-const BUILT_IN_ADMIN_CODE = '7391';
-export const ADMIN_SIGNUP_CODE = process.env.ADMIN_SIGNUP_CODE ?? BUILT_IN_ADMIN_CODE;
-if (!/^\d{4}$/.test(ADMIN_SIGNUP_CODE)) problems.push('ADMIN_SIGNUP_CODE must be exactly four digits.');
-else if (isProd && ADMIN_SIGNUP_CODE === BUILT_IN_ADMIN_CODE)
-  problems.push('Set ADMIN_SIGNUP_CODE to your own four digits. The built-in code is public in the source and only works in development.');
 
 // ─── Live updates on Supabase ────────────────────────────────────────────
 // On Supabase, changes are announced through Realtime broadcast instead of

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { JoinStaffForm } from './SignUpPage.tsx';
 import { AuthLayout } from './AuthLayout.tsx';
 import { Button, Notice, Skeleton } from '../../components/ui.tsx';
 import { api, errorMessage } from '../../lib/api.ts';
@@ -17,7 +18,6 @@ export function InvitePage() {
   const me = useQuery({ queryKey: keys.me, queryFn: () => api.get<Me>('/me'), retry: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const next = encodeURIComponent(`/invite/${token}`);
 
   const accept = async () => {
     setBusy(true);
@@ -33,13 +33,15 @@ export function InvitePage() {
     }
   };
 
+  // Sign the other account out and stay here: a new teammate then sees the
+  // join form, and someone who already has an account can sign in from it.
   const switchAccount = async () => {
     await authClient.signOut();
-    qc.clear();
-    navigate(`/signin?next=${next}&email=${encodeURIComponent(invite.data?.email ?? '')}`);
+    qc.removeQueries({ queryKey: keys.me });
+    await me.refetch();
   };
 
-  if (invite.isPending)
+  if (invite.isPending || me.isPending)
     return (
       <AuthLayout title="Checking your invitation…">
         <Skeleton h={18} />
@@ -67,10 +69,10 @@ export function InvitePage() {
       </AuthLayout>
     );
 
-  const signedIn = me.isSuccess;
-  const matches = signedIn && me.data.user.email.toLowerCase() === inv.email;
+  if (!me.isSuccess) return <JoinStaffForm token={token} email={inv.email} />;
+  const matches = me.data.user.email.toLowerCase() === inv.email;
   return (
-    <AuthLayout eyebrow="Invitation" title={`Join ${inv.orgName}`} subtitle={`${inv.invitedBy ?? 'A teammate'} invited ${inv.email} to join as ${ROLE_LABEL[inv.role].toLowerCase() === 'admin' ? 'an admin' : 'a member'}.`}>
+    <AuthLayout eyebrow="Invitation" title={`Join ${inv.orgName}`} subtitle={`${inv.invitedBy ?? 'A teammate'} invited ${inv.email} to join as ${inv.role === 'member' ? 'a member' : 'an ' + ROLE_LABEL[inv.role].toLowerCase()}.`}>
       <div className="invite-role">
         <span className="tag tag-violet">{ROLE_LABEL[inv.role]}</span>
         <p>{ROLE_SUMMARY[inv.role]}</p>
@@ -80,23 +82,14 @@ export function InvitePage() {
         <Button variant="primary" size="lg" onClick={accept} loading={busy}>
           Accept and open workspace
         </Button>
-      ) : signedIn ? (
+      ) : (
         <div className="form-grid">
           <Notice tone="warning">
             You’re signed in as {me.data.user.email}. This invitation is for {inv.email}.
           </Notice>
           <Button variant="primary" onClick={switchAccount}>
-            Sign in as {inv.email}
+            Sign out and continue as {inv.email}
           </Button>
-        </div>
-      ) : (
-        <div className="form-grid">
-          <Link to={`/signup?email=${encodeURIComponent(inv.email)}&next=${next}`} className="btn btn-primary btn-lg">
-            Create account to accept
-          </Link>
-          <Link to={`/signin?email=${encodeURIComponent(inv.email)}&next=${next}`} className="btn btn-secondary btn-lg">
-            I already have an account
-          </Link>
         </div>
       )}
     </AuthLayout>
