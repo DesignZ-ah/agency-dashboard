@@ -147,6 +147,19 @@ async function compose(ctx: LumeCtx, message: string, sink: Sink): Promise<strin
   }
 
   // ── Questions ──
+  if (/\b(deal|deals|pipeline|lead|leads|follow[- ]?ups?|prospects?|closing|quiet)\b/.test(m)) {
+    const followUps = /\bfollow[- ]?ups?\b/.test(m);
+    type D = { ref: string; client: string; stage: string; value: string; follow_up?: string; next_step?: string };
+    const r = await tool<{ totals_calculated_by_app: Record<string, string | number>; deals: D[] }>(ctx, sink, 'Checking the pipeline', 'list_deals', { filter: followUps ? 'follow_ups' : 'open' });
+    const t = r.totals_calculated_by_app;
+    if (r.deals.length === 0) return followUps ? 'No follow-ups are due today. Everyone has been contacted on time.' : 'There are no open deals right now. Add a lead from the Pipeline page.';
+    const head = followUps
+      ? `${r.deals.length === 1 ? '1 follow-up is' : `${r.deals.length} follow-ups are`} due today or overdue:`
+      : `There ${t.open_deals === 1 ? 'is 1 open deal' : `are ${t.open_deals} open deals`}, worth ${t.open_one_time_value} one time plus ${t.open_monthly_value} a month in quotes:`;
+    const lines = r.deals.slice(0, 8).map((d) => `${d.ref} with ${d.client} — ${d.stage}, ${d.value}${d.follow_up ? `, follow up ${d.follow_up}` : ''}${d.next_step ? `. Next: ${d.next_step}` : ''}`);
+    return `${head}\n${list(lines)}\n\nSuggestion: Log each call or email on the deal so the next follow-up date stays current.`;
+  }
+
   if (/\bprofit|goal|target|money|\$/.test(m)) {
     const p = await tool<Record<string, unknown>>(ctx, sink, 'Checking the profit goal', 'get_profit_summary', {});
     if (p.permitted === false) return 'You don’t have access to profit figures in this workspace. An owner or admin can change that in workspace settings.';

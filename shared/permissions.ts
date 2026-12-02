@@ -18,6 +18,8 @@ export type Permission =
   | 'tasks.deleteAny'
   | 'projects.delete'
   | 'clients.delete'
+  | 'deals.delete'
+  | 'crm.deleteAnyInteraction'
   | 'lume.teamBriefing';
 
 const ADMIN: Permission[] = [
@@ -33,6 +35,8 @@ const ADMIN: Permission[] = [
   'tasks.deleteAny',
   'projects.delete',
   'clients.delete',
+  'deals.delete',
+  'crm.deleteAnyInteraction',
   'lume.teamBriefing',
 ];
 
@@ -61,5 +65,5 @@ export const ROLE_LABEL: Record<Role, string> = { owner: 'Owner', admin: 'Admin'
 export const ROLE_SUMMARY: Record<Role, string> = {
   owner: 'Everything admins can do, plus granting or removing ownership.',
   admin: 'Manages people, workspace settings, profit records, targets and exports.',
-  member: 'Works with clients, projects, tasks and the calendar. Sees goal progress if the workspace allows it.',
+  member: 'Works with clients, deals, projects, tasks and the calendar. Sees goal progress if the workspace allows it.',
 };

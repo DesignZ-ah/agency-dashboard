@@ -275,6 +275,110 @@ export const projects = pgTable(
   ],
 );
 
+// ─── CRM: contacts, deals, interactions ──────────────────────────────────
+
+/**
+ * People at a client. The primary contact's name and email are mirrored on
+ * clients.contact_name / contact_email so list views and exports keep working.
+ */
+export const contacts = pgTable(
+  'contacts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    clientId: uuid('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    email: text('email'),
+    phone: text('phone'),
+    role: text('role'),
+    isPrimary: boolean('is_primary').notNull().default(false),
+    createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => [
+    check('contact_name_chk', sql`char_length(${t.name}) between 1 and 120`),
+    uniqueIndex('contact_primary_uq').on(t.clientId).where(sql`${t.isPrimary}`),
+    index('contact_client_idx').on(t.clientId),
+  ],
+);
+
+/** Sales opportunities moving through the agency's pipeline. Money is integer cents. */
+export const deals = pgTable(
+  'deals',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    clientId: uuid('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    contactId: uuid('contact_id').references(() => contacts.id, { onDelete: 'set null' }),
+    title: text('title').notNull(),
+    service: text('service').notNull().default('website'),
+    stage: text('stage').notNull().default('new'),
+    valueCents: bigint('value_cents', { mode: 'number' }),
+    billing: text('billing').notNull().default('one_time'),
+    source: text('source').notNull().default('other'),
+    ownerId: text('owner_id').references(() => user.id, { onDelete: 'set null' }),
+    nextStep: text('next_step'),
+    followUpOn: date('follow_up_on', { mode: 'string' }),
+    lostReason: text('lost_reason'),
+    closedAt: ts('closed_at'),
+    idempotencyKey: text('idempotency_key'),
+    version: integer('version').notNull().default(1),
+    createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+    updatedBy: text('updated_by').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => [
+    uniqueIndex('deal_idempotency_uq').on(t.orgId, t.idempotencyKey),
+    check('deal_title_chk', sql`char_length(${t.title}) between 1 and 160`),
+    check('deal_stage_chk', sql`${t.stage} in ('new', 'contacted', 'audit', 'proposal', 'won', 'lost')`),
+    check('deal_service_chk', sql`${t.service} in ('website', 'receptionist', 'text_back', 'crm', 'follow_up', 'other')`),
+    check('deal_billing_chk', sql`${t.billing} in ('one_time', 'monthly')`),
+    check('deal_source_chk', sql`${t.source} in ('website_audit', 'referral', 'outreach', 'other')`),
+    check('deal_value_chk', sql`${t.valueCents} is null or (${t.valueCents} >= 0 and ${t.valueCents} <= 100000000)`),
+    check('deal_closed_chk', sql`(${t.stage} in ('won', 'lost')) = (${t.closedAt} is not null)`),
+    index('deal_org_stage_idx').on(t.orgId, t.stage),
+    index('deal_org_follow_idx').on(t.orgId, t.followUpOn),
+    index('deal_client_idx').on(t.clientId),
+  ],
+);
+
+/** Logged touchpoints with a client: calls, emails, texts, meetings, notes. */
+export const interactions = pgTable(
+  'interactions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    orgId: uuid('org_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    clientId: uuid('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    dealId: uuid('deal_id').references(() => deals.id, { onDelete: 'set null' }),
+    contactId: uuid('contact_id').references(() => contacts.id, { onDelete: 'set null' }),
+    kind: text('kind').notNull(),
+    summary: text('summary').notNull(),
+    occurredAt: ts('occurred_at').notNull().defaultNow(),
+    createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: created(),
+  },
+  (t) => [
+    check('interaction_kind_chk', sql`${t.kind} in ('call', 'email', 'text', 'meeting', 'note')`),
+    check('interaction_summary_chk', sql`char_length(${t.summary}) between 1 and 4000`),
+    index('interaction_client_idx').on(t.clientId, t.occurredAt),
+    index('interaction_deal_idx').on(t.dealId),
+  ],
+);
+
 // ─── Tasks ───────────────────────────────────────────────────────────────
 
 export const tasks = pgTable(

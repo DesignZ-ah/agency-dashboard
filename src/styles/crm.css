@@ -1,0 +1,398 @@
+/* CRM: pipeline board, deal panel, client page, call/email log. */
+
+/* Stage colours: open stages warm up toward a decision; won is green, lost is muted. */
+.st-new { --st: var(--low); --st-soft: var(--low-soft); }
+.st-contacted { --st: var(--medium); --st-soft: var(--medium-soft); }
+.st-audit { --st: var(--violet); --st-soft: var(--violet-soft); }
+.st-proposal { --st: var(--high); --st-soft: var(--high-soft); }
+.st-won { --st: var(--success); --st-soft: var(--success-soft); }
+.st-lost { --st: var(--faint); --st-soft: var(--surface-sunken); }
+
+.stage-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--st);
+  background: var(--st-soft);
+  white-space: nowrap;
+}
+.stage-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--st);
+}
+.due-none {
+  color: var(--muted);
+}
+
+/* ── Totals strip ── */
+.pipe-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-3);
+}
+.pipe-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--s-4) var(--s-5);
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  text-align: left;
+  color: var(--ink);
+}
+.pipe-stat strong {
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  line-height: 1.2;
+}
+.pipe-stat-btn {
+  cursor: pointer;
+  transition: border-color var(--t-fast);
+}
+.pipe-stat-btn:hover {
+  border-color: var(--line-strong);
+}
+.pipe-stat-btn.is-due {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+.pipe-stat-btn.is-due strong {
+  color: var(--danger);
+}
+
+/* ── Board ── */
+.pipe-board {
+  grid-template-columns: repeat(6, minmax(220px, 1fr));
+}
+.pipe-col.st-won,
+.pipe-col.st-lost {
+  opacity: 0.92;
+}
+.pipe-col .board-col-head {
+  padding-bottom: 0;
+}
+.pipe-col-total {
+  margin: 0;
+  padding: 0 2px 4px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.deal-card {
+  border-left: 3px solid var(--st, var(--line));
+}
+.pipe-col .deal-card {
+  border-left-color: var(--st);
+}
+.deal-card-value {
+  font-weight: 600;
+  font-size: var(--fs-sm);
+}
+.deal-card-follow {
+  margin-top: -2px;
+}
+
+/* ── Follow-ups list ── */
+.fu-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--s-2) var(--s-2);
+}
+.fu-item {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--s-3);
+  width: 100%;
+  padding: 10px var(--s-3);
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  text-align: left;
+  color: var(--ink);
+}
+.fu-item:hover {
+  background: var(--surface-sunken);
+}
+.fu-date {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.fu-date.is-overdue {
+  color: var(--danger);
+  font-weight: 600;
+}
+.fu-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.fu-title {
+  font-weight: 550;
+}
+.fu-next {
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+
+/* ── Deal panel ── */
+.deal-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+.deal-panel-top {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+}
+.deal-value {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+.deal-panel-actions {
+  margin-left: auto;
+}
+.deal-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.deal-step {
+  padding: 5px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface-raised);
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  font-weight: 550;
+  cursor: pointer;
+  transition: border-color var(--t-fast), background-color var(--t-fast);
+}
+.deal-step:hover {
+  border-color: var(--st);
+}
+.deal-step.is-now {
+  border-color: var(--st);
+  background: var(--st-soft);
+  color: var(--st);
+}
+.deal-won {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-md);
+  background: var(--success-soft);
+  color: var(--success);
+}
+.deal-won span {
+  flex: 1;
+  min-width: 180px;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+}
+.deal-details {
+  padding: 0;
+}
+.deal-log {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--line);
+}
+
+/* ── Log ── */
+.log-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.log-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip-btn {
+  padding: 4px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface-raised);
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  font-weight: 550;
+  cursor: pointer;
+}
+.chip-btn:hover {
+  border-color: var(--line-strong);
+}
+.chip-btn.is-on {
+  border-color: var(--violet);
+  background: var(--violet-soft);
+  color: var(--violet-ink);
+}
+.log-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}
+.log-follow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.log-submit {
+  margin-left: auto;
+}
+.log-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.log-item {
+  padding: 10px 0 10px var(--s-3);
+  border-left: 2px solid var(--line);
+}
+.log-item.k-call { border-left-color: var(--violet); }
+.log-item.k-meeting { border-left-color: var(--success); }
+.log-item.k-email { border-left-color: var(--low); }
+.log-item.k-text { border-left-color: var(--medium); }
+.log-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}
+.log-kind {
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.log-time {
+  margin-left: auto;
+}
+.log-summary {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+}
+
+/* ── Client page ── */
+.deal-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--s-2) var(--s-2);
+}
+.deal-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--s-3);
+  width: 100%;
+  padding: 10px var(--s-3);
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  text-align: left;
+  color: var(--ink);
+}
+.deal-row:hover {
+  background: var(--surface-sunken);
+}
+.deal-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.deal-row-title {
+  font-weight: 550;
+}
+.contact-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.contact-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+.contact-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.contact-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 550;
+}
+.contact-main a {
+  overflow-wrap: anywhere;
+}
+.subform {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  margin: 0;
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-sunken);
+}
+.form-actions-start {
+  margin-right: auto;
+}
+
+@media (max-width: 767px) {
+  .pipe-stats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fu-item {
+    grid-template-columns: 52px minmax(0, 1fr) auto;
+  }
+  .fu-item .mono-num {
+    display: none;
+  }
+  .deal-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .deal-row .mono-num {
+    display: none;
+  }
+}
+
+/* Mini rows without the colour marker column used elsewhere. */
+.mini-item.mini-3 {
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+}
+.mini-item.mini-2 {
+  grid-template-columns: minmax(0, 1fr) auto;
+}

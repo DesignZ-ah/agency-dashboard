@@ -2,8 +2,9 @@
 import type { Permission, Role } from './permissions.ts';
 import type { Recurrence } from './recurrence.ts';
 import type { Stage } from './templates.ts';
+import type { DealBilling, DealService, DealSource, DealStage, InteractionKind } from './crm.ts';
 
-export type { Permission, Role, Recurrence, Stage };
+export type { Permission, Role, Recurrence, Stage, DealBilling, DealService, DealSource, DealStage, InteractionKind };
 
 export interface ApiErrorBody {
   error: {
@@ -117,8 +118,82 @@ export interface Client {
   status: ClientStatus;
   archived: boolean;
   projectCount: number;
+  /** Open (not won or lost) deals with this client. */
+  openDeals: number;
+  /** Most recent logged call, email, text, meeting or note. */
+  lastTouchAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+// ─── CRM ─────────────────────────────────────────────────────────────────
+
+export interface Contact {
+  id: string;
+  clientId: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  role: string | null;
+  isPrimary: boolean;
+  createdAt: string;
+}
+
+export interface Deal {
+  id: string;
+  clientId: string;
+  clientName: string;
+  contactId: string | null;
+  contactName: string | null;
+  title: string;
+  service: DealService;
+  stage: DealStage;
+  valueCents: number | null;
+  billing: DealBilling;
+  source: DealSource;
+  ownerId: string | null;
+  nextStep: string | null;
+  followUpOn: string | null;
+  lostReason: string | null;
+  closedAt: string | null;
+  version: number;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Interaction {
+  id: string;
+  clientId: string;
+  clientName: string;
+  dealId: string | null;
+  dealTitle: string | null;
+  contactId: string | null;
+  contactName: string | null;
+  kind: InteractionKind;
+  summary: string;
+  occurredAt: string;
+  createdBy: string | null;
+  createdAt: string;
+}
+
+export interface PipelineSummary {
+  /** Open deals' one-time value and monthly value, in cents. */
+  openOneTimeCents: number;
+  openMonthlyCents: number;
+  openCount: number;
+  /** Won since the first of this month (viewer's time zone). */
+  wonThisMonthCount: number;
+  wonThisMonthOneTimeCents: number;
+  wonThisMonthMonthlyCents: number;
+  /** Open deals whose follow-up date is today or earlier. */
+  followUpsDue: number;
+}
+
+export interface ClientDetail extends Client {
+  contacts: Contact[];
+  deals: Deal[];
+  interactions: Interaction[];
 }
 
 export type ProjectStatus = 'planned' | 'active' | 'on_hold' | 'completed' | 'archived';
@@ -301,7 +376,7 @@ export interface NotificationItem {
 
 // ─── Lume ────────────────────────────────────────────────────────────────
 
-export type RecordType = 'task' | 'event' | 'project' | 'client' | 'profit' | 'note';
+export type RecordType = 'task' | 'event' | 'project' | 'client' | 'profit' | 'note' | 'deal';
 export interface RecordRef {
   type: RecordType;
   id: string;

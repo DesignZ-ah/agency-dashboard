@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api, apiUrl } from './api.ts';
-import { invalidateEvents, invalidateProfit, invalidateWork, keys } from './queries.ts';
+import { invalidateCrm, invalidateEvents, invalidateProfit, invalidateWork, keys } from './queries.ts';
 import type { NotificationItem, Page } from '../../shared/types.ts';
 
-type Topic = 'tasks' | 'events' | 'projects' | 'clients' | 'profit' | 'members' | 'workspace' | 'activity' | 'notifications' | 'briefing' | 'notes';
+type Topic = 'tasks' | 'events' | 'projects' | 'clients' | 'profit' | 'members' | 'workspace' | 'activity' | 'notifications' | 'briefing' | 'notes' | 'deals';
 export type LiveState = 'connecting' | 'live' | 'reconnecting';
 export interface LiveNotification {
   title: string;
@@ -46,6 +46,7 @@ export function useLiveUpdates(scope: { orgId: string; userId: string }, onNotif
       invalidateProfit(qc);
       void qc.invalidateQueries({ queryKey: keys.notifications });
       void qc.invalidateQueries({ queryKey: keys.notes });
+      invalidateCrm(qc);
     };
     const connected = () => {
       if (retry > 0) refreshAll();
@@ -104,6 +105,7 @@ function applyChange(qc: QueryClient, topics: Topic[]) {
   if (t.has('events')) invalidateEvents(qc);
   if (t.has('profit')) invalidateProfit(qc);
   if (t.has('clients')) void qc.invalidateQueries({ queryKey: keys.clients });
+  if (t.has('deals')) invalidateCrm(qc);
   if (t.has('members')) {
     void qc.invalidateQueries({ queryKey: keys.members });
     void qc.invalidateQueries({ queryKey: keys.invitations });

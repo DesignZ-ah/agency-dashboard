@@ -549,6 +549,9 @@ function ExportSection() {
         <Button variant="secondary" icon="download" loading={busy === '/api/export/tasks.csv'} onClick={() => void download('/api/export/tasks.csv', 'lumera-tasks.csv')}>
           Tasks (CSV)
         </Button>
+        <Button variant="secondary" icon="download" loading={busy === '/api/export/deals.csv'} onClick={() => void download('/api/export/deals.csv', 'lumera-deals.csv')}>
+          Deals (CSV)
+        </Button>
         <Button variant="secondary" icon="download" loading={busy === '/api/export/profit.csv'} onClick={() => void download('/api/export/profit.csv', 'lumera-profit.csv')}>
           Profit (CSV)
         </Button>

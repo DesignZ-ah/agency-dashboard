@@ -4,6 +4,10 @@ import type {
   ActivityItem,
   Briefing,
   Client,
+  ClientDetail,
+  Deal,
+  Interaction,
+  PipelineSummary,
   EventOccurrence,
   InvitationRow,
   LumeConversation,
@@ -39,6 +43,8 @@ export const keys = {
   lumeConversation: (id: string) => ['lume', 'conversation', id] as const,
   lumeStatus: ['lume', 'status'] as const,
   notes: ['notes'] as const,
+  deals: ['deals'] as const,
+  clientDetail: (id: string) => ['clients', 'detail', id] as const,
 };
 
 export const useMe = (enabled = true) => useQuery({ queryKey: keys.me, queryFn: () => api.get<Me>('/me'), enabled, staleTime: 30_000, retry: false });
@@ -122,3 +128,24 @@ export function invalidateProfit(qc: QueryClient) {
 
 export const useNotes = (q?: string) =>
   useQuery({ queryKey: [...keys.notes, q ?? ''], queryFn: () => api.get<Note[]>(`/notes${qs({ q: q || undefined })}`), placeholderData: keepPreviousData });
+
+// ─── CRM ─────────────────────────────────────────────────────────────────
+
+export interface DealParams {
+  stage?: string;
+  clientId?: string;
+  ownerId?: string;
+  open?: 1;
+  followUps?: 1;
+}
+export const useDeals = (p: DealParams = {}, enabled = true) =>
+  useQuery({ queryKey: [...keys.deals, 'list', p], queryFn: () => api.get<Deal[]>(`/deals${qs({ ...p })}`), placeholderData: keepPreviousData, enabled });
+export const useDeal = (id: string | null) =>
+  useQuery({ queryKey: [...keys.deals, 'one', id ?? ''], queryFn: () => api.get<Deal & { interactions: Interaction[] }>(`/deals/${id}`), enabled: Boolean(id) });
+export const usePipelineSummary = () => useQuery({ queryKey: [...keys.deals, 'summary'], queryFn: () => api.get<PipelineSummary>('/deals/summary'), staleTime: 15_000 });
+export const useClientDetail = (id: string, enabled = true) => useQuery({ queryKey: keys.clientDetail(id), queryFn: () => api.get<ClientDetail>(`/clients/${id}`), enabled: enabled && Boolean(id) });
+
+export function invalidateCrm(qc: QueryClient) {
+  void qc.invalidateQueries({ queryKey: keys.deals });
+  void qc.invalidateQueries({ queryKey: keys.clients });
+}

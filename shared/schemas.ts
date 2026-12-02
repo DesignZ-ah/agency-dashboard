@@ -92,6 +92,82 @@ export const clientSchema = z.object({
 });
 export const clientPatchSchema = clientSchema.partial().extend({ archived: z.boolean().optional() });
 
+// ─── CRM ─────────────────────────────────────────────────────────────────
+
+const optEmail = z
+  .union([emailSchema, z.literal('')])
+  .transform((v) => (v === '' ? null : v))
+  .nullable()
+  .optional();
+
+export const contactSchema = z.object({
+  name: z.string().trim().min(1, 'Enter the contact’s name.').max(120),
+  email: optEmail,
+  phone: optText(40),
+  role: optText(80),
+  isPrimary: z.boolean().optional(),
+});
+export const contactPatchSchema = contactSchema.partial();
+
+export const dealStageSchema = z.enum(['new', 'contacted', 'audit', 'proposal', 'won', 'lost']);
+
+const dealFields = {
+  title: z.string().trim().min(1, 'Name the deal.').max(160),
+  clientId: uuidSchema.optional(),
+  contactId: uuidSchema.nullable().optional(),
+  service: z.enum(['website', 'receptionist', 'text_back', 'crm', 'follow_up', 'other']).default('website'),
+  stage: dealStageSchema.default('new'),
+  valueCents: z.number().int().min(0, 'The value can’t be negative.').max(100_000_000, 'Keep the value under $1,000,000.').nullable().optional(),
+  billing: z.enum(['one_time', 'monthly']).default('one_time'),
+  source: z.enum(['website_audit', 'referral', 'outreach', 'other']).default('other'),
+  ownerId: z.string().min(1).max(64).nullable().optional(),
+  nextStep: optText(300),
+  followUpOn: isoDateSchema.nullable().optional(),
+  lostReason: optText(500),
+};
+
+export const dealSchema = z
+  .object({
+    ...dealFields,
+    /** A new client (a lead) created in the same step, instead of clientId. */
+    newClientName: z.string().trim().min(1).max(120).optional(),
+    newContactName: optText(120),
+    newContactEmail: optEmail,
+    newContactPhone: optText(40),
+    idempotencyKey: z.string().min(8).max(80).optional(),
+  })
+  .refine((d) => Boolean(d.clientId) !== Boolean(d.newClientName), { message: 'Choose a client or enter a new one.', path: ['clientId'] });
+
+export const dealPatchSchema = z.object({
+  version: z.number().int().min(1),
+  changes: z
+    .object({
+      title: dealFields.title,
+      contactId: dealFields.contactId,
+      service: z.enum(['website', 'receptionist', 'text_back', 'crm', 'follow_up', 'other']),
+      stage: dealStageSchema,
+      valueCents: dealFields.valueCents,
+      billing: z.enum(['one_time', 'monthly']),
+      source: z.enum(['website_audit', 'referral', 'outreach', 'other']),
+      ownerId: dealFields.ownerId,
+      nextStep: dealFields.nextStep,
+      followUpOn: dealFields.followUpOn,
+      lostReason: dealFields.lostReason,
+    })
+    .partial(),
+});
+
+export const interactionSchema = z.object({
+  clientId: uuidSchema,
+  dealId: uuidSchema.nullable().optional(),
+  contactId: uuidSchema.nullable().optional(),
+  kind: z.enum(['call', 'email', 'text', 'meeting', 'note']),
+  summary: z.string().trim().min(1, 'Say what happened.').max(4000, 'Keep this under 4,000 characters.'),
+  occurredAt: z.string().datetime({ offset: true, message: 'Choose a valid date and time.' }).optional(),
+  /** Also set the deal's next follow-up date (only with dealId). */
+  followUpOn: isoDateSchema.nullable().optional(),
+});
+
 export const stageSchema = z.enum(['discovery', 'design', 'development', 'review', 'launch', 'marketing']);
 export const projectStatusSchema = z.enum(['planned', 'active', 'on_hold', 'completed', 'archived']);
 
@@ -273,7 +349,7 @@ export const LUME_MAX_INPUT_CHARS = 4000;
 export const lumeChatSchema = z.object({
   conversationId: uuidSchema.nullable().optional(),
   message: z.string().trim().min(1, 'Type a message first.').max(LUME_MAX_INPUT_CHARS, `Keep messages under ${LUME_MAX_INPUT_CHARS.toLocaleString()} characters.`),
-  page: z.enum(['dashboard', 'calendar', 'tasks', 'projects', 'project', 'clients', 'profit', 'settings', 'other']).default('other'),
+  page: z.enum(['dashboard', 'calendar', 'tasks', 'projects', 'project', 'clients', 'client', 'pipeline', 'profit', 'settings', 'other']).default('other'),
   timezone: timezoneSchema.optional(),
   retryOf: uuidSchema.optional(),
 });

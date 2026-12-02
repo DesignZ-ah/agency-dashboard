@@ -11,7 +11,7 @@ import { changeRole, invite, listInvitations, removeMember, resendInvite, revoke
 import { listMembers } from '../services/members.ts';
 import { listActivity, logActivity } from '../services/activity.ts';
 import { listNotifications, markRead } from '../services/notifications.ts';
-import { exportWorkspace, profitCsv, tasksCsv } from '../services/export.ts';
+import { dealsCsv, exportWorkspace, profitCsv, tasksCsv } from '../services/export.ts';
 import { publish, subscribe } from '../realtime.ts';
 import { enforce } from '../ratelimit.ts';
 import { can } from '../../shared/permissions.ts';
@@ -119,11 +119,12 @@ workspace.get('/export/workspace.json', async (c) => {
   return c.json(data);
 });
 
-workspace.get('/export/:kind{(tasks|profit)\\.csv}', async (c) => {
+workspace.get('/export/:kind{(tasks|profit|deals)\\.csv}', async (c) => {
   assertCan(c, 'data.export');
   enforce(`export:${c.get('user').id}`, 10, 3_600_000);
   const kind = c.req.param('kind');
-  const csv = kind === 'tasks.csv' ? await tasksCsv(c.get('org').id, c.get('user').id) : await profitCsv(c.get('org').id, c.get('user').id);
+  const make = kind === 'tasks.csv' ? tasksCsv : kind === 'deals.csv' ? dealsCsv : profitCsv;
+  const csv = await make(c.get('org').id, c.get('user').id);
   c.header('Content-Type', 'text/csv; charset=utf-8');
   c.header('Content-Disposition', `attachment; filename="${c.get('org').slug}-${kind}"`);
   return c.body(csv);

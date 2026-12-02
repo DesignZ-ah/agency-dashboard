@@ -25,20 +25,20 @@ export function ProjectEditor() {
   const ed = ui.projectEditor;
   return (
     <Dialog open={Boolean(ed)} onClose={ui.closeProjectEditor} title={ed?.project ? 'Edit project' : 'New project'} size="md">
-      {ed && <ProjectForm key={ed.project?.id ?? 'new'} project={ed.project} />}
+      {ed && <ProjectForm key={ed.project?.id ?? 'new'} project={ed.project} defaults={ed.defaults} />}
     </Dialog>
   );
 }
 
-function ProjectForm({ project }: { project: Project | null }) {
+function ProjectForm({ project, defaults }: { project: Project | null; defaults?: { name?: string; clientId?: string } }) {
   const ui = useUI();
   const qc = useQueryClient();
   const toast = useToast();
   const navigate = useNavigate();
   const clients = useClients().data ?? [];
   const members = useMembers().data ?? [];
-  const [name, setName] = useState(project?.name ?? '');
-  const [clientChoice, setClientChoice] = useState(project?.clientId ?? '');
+  const [name, setName] = useState(project?.name ?? defaults?.name ?? '');
+  const [clientChoice, setClientChoice] = useState(project?.clientId ?? defaults?.clientId ?? '');
   const [newClient, setNewClient] = useState('');
   const [stage, setStage] = useState<Stage>(project?.stage ?? 'discovery');
   const [status, setStatus] = useState<ProjectStatus>(project?.status ?? 'active');

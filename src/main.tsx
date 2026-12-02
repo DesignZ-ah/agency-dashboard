@@ -9,6 +9,7 @@ import './styles/tokens.css';
 import './styles/base.css';
 import './styles/ui.css';
 import './styles/app.css';
+import './styles/crm.css';
 import { ApiRequestError } from './lib/api.ts';
 import { App } from './App.tsx';
 

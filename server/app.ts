@@ -21,6 +21,7 @@ import { projects, clients } from './routes/projects.ts';
 import { profit } from './routes/profit.ts';
 import { lume } from './routes/lume.ts';
 import { notes } from './routes/notes.ts';
+import { clientCrm, contacts, deals, interactions } from './routes/crm.ts';
 
 /** The web app is served from another origin (e.g. GitHub Pages) and calls this API across origins. */
 export const CROSS_ORIGIN = APP_ORIGIN !== new URL(API_URL).origin;
@@ -111,6 +112,10 @@ member.route('/tasks', tasks);
 member.route('/events', calendar);
 member.route('/projects', projects);
 member.route('/clients', clients);
+member.route('/clients', clientCrm);
+member.route('/deals', deals);
+member.route('/contacts', contacts);
+member.route('/interactions', interactions);
 member.route('/profit', profit);
 member.route('/lume', lume);
 member.route('/notes', notes);

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { Dialog } from '../../components/Dialog.tsx';
 import { Button, Checkbox, EmptyState, Field, Menu, Notice, Skeleton } from '../../components/ui.tsx';
@@ -7,34 +7,33 @@ import { ConfirmDialog } from '../../components/extras.tsx';
 import { useToast } from '../../components/Toast.tsx';
 import { Icon } from '../../lib/icons.tsx';
 import { api, ApiRequestError, errorMessage } from '../../lib/api.ts';
-import { keys, useClients, useProjects } from '../../lib/queries.ts';
+import { invalidateCrm, keys, useClients, useProjects } from '../../lib/queries.ts';
+import { relativeTime } from '../../lib/format.ts';
 import { can, useMeData } from '../shell/me.tsx';
 import type { Client, ClientStatus } from '../../../shared/types.ts';
 
-const STATUS_LABEL: Record<ClientStatus, string> = { lead: 'Lead', active: 'Active', past: 'Past' };
+export const STATUS_LABEL: Record<ClientStatus, string> = { lead: 'Lead', active: 'Active', past: 'Past' };
 
 export function ClientsPage() {
   const me = useMeData();
   const qc = useQueryClient();
   const toast = useToast();
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const [archived, setArchived] = useState(false);
   const q = useClients(archived);
   const projects = useProjects().data ?? [];
   const [editing, setEditing] = useState<Client | null | 'new'>(null);
   const [deleting, setDeleting] = useState<Client | null>(null);
   const focus = params.get('client');
+  const navigate = useNavigate();
 
   useEffect(() => {
     document.title = 'Clients · Lumera Creative';
   }, []);
   useEffect(() => {
-    if (focus && q.data) {
-      const c = q.data.find((x) => x.id === focus);
-      if (c) setEditing(c);
-      setParams({}, { replace: true });
-    }
-  }, [focus, q.data, setParams]);
+    // Old links (?client=<id>) open the client's page.
+    if (focus) navigate(`/app/clients/${focus}`, { replace: true });
+  }, [focus, navigate]);
 
   const archive = async (c: Client, value: boolean) => {
     try {
@@ -66,7 +65,7 @@ export function ClientsPage() {
       ) : q.data!.length === 0 ? (
         <div className="card">
           <EmptyState icon="clients" title="No clients yet" action={<Button variant="secondary" icon="plus" onClick={() => setEditing('new')}>Add a client</Button>}>
-            Keep contact details and notes for each client, and link their projects and profit.
+            Keep contacts, deals, a log of every call and email, and their projects in one place.
           </EmptyState>
         </div>
       ) : (
@@ -77,6 +76,8 @@ export function ClientsPage() {
                 <th scope="col">Client</th>
                 <th scope="col">Status</th>
                 <th scope="col">Contact</th>
+                <th scope="col">Open deals</th>
+                <th scope="col">Last contact</th>
                 <th scope="col">Projects</th>
                 <th scope="col">
                   <span className="sr-only">Actions</span>
@@ -87,9 +88,9 @@ export function ClientsPage() {
               {q.data!.map((c) => (
                 <tr key={c.id} className={c.archived ? 'is-muted' : ''}>
                   <td>
-                    <button type="button" className="link-strong" onClick={() => setEditing(c)}>
+                    <Link className="link-strong" to={`/app/clients/${c.id}`}>
                       {c.name}
-                    </button>
+                    </Link>
                     {c.website && (
                       <a className="muted-sm table-sub" href={/^https?:\/\//.test(c.website) ? c.website : `https://${c.website}`} target="_blank" rel="noreferrer noopener">
                         {c.website.replace(/^https?:\/\//, '')}
@@ -107,6 +108,8 @@ export function ClientsPage() {
                       </a>
                     )}
                   </td>
+                  <td className="mono-num">{c.openDeals || <span className="muted-sm">—</span>}</td>
+                  <td>{c.lastTouchAt ? <span title={new Date(c.lastTouchAt).toLocaleString()}>{relativeTime(c.lastTouchAt)}</span> : <span className="muted-sm">Never</span>}</td>
                   <td>
                     {projects.filter((p) => p.clientId === c.id).slice(0, 2).map((p) => (
                       <Link key={p.id} to={`/app/projects/${p.id}`} className="table-sub">
@@ -120,6 +123,7 @@ export function ClientsPage() {
                     <Menu
                       label={`Actions for ${c.name}`}
                       items={[
+                        { label: 'Open', icon: 'arrowRight', onSelect: () => navigate(`/app/clients/${c.id}`) },
                         { label: 'Edit', icon: 'edit', onSelect: () => setEditing(c) },
                         { label: c.archived ? 'Restore' : 'Archive', icon: 'inbox', onSelect: () => void archive(c, !c.archived) },
                         ...(can(me, 'clients.delete') ? [{ label: 'Delete', icon: 'trash' as const, danger: true, onSelect: () => setDeleting(c) }] : []),
@@ -157,7 +161,7 @@ export function ClientsPage() {
   );
 }
 
-function ClientForm({ client, onDone }: { client: Client | null; onDone: () => void }) {
+export function ClientForm({ client, onDone }: { client: Client | null; onDone: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [f, setF] = useState({
@@ -179,7 +183,7 @@ function ClientForm({ client, onDone }: { client: Client | null; onDone: () => v
     try {
       if (client) await api.patch(`/clients/${client.id}`, f);
       else await api.post('/clients', f);
-      void qc.invalidateQueries({ queryKey: keys.clients });
+      invalidateCrm(qc);
       void qc.invalidateQueries({ queryKey: keys.projects });
       toast({ tone: 'success', message: client ? 'Client saved' : `Added ${f.name}` });
       onDone();
@@ -205,7 +209,7 @@ function ClientForm({ client, onDone }: { client: Client | null; onDone: () => v
         </Field>
       </div>
       <div className="form-row">
-        <Field label="Contact name" htmlFor="cl-contact" optional>
+        <Field label={client ? 'Primary contact' : 'Contact name'} htmlFor="cl-contact" optional>
           <input id="cl-contact" className="input" value={f.contactName} onChange={up('contactName')} maxLength={120} />
         </Field>
         <Field label="Contact email" htmlFor="cl-email" optional error={errors.contactEmail}>

@@ -167,5 +167,42 @@ export const MIGRATIONS: EmbeddedMigration[] = [
     "bps": true,
     "folderMillis": 1791500794061,
     "hash": "dd7e5b1ac1e7bc08d11931426757c73a8b84ee3a3092ae85cc1392248824f331"
+  },
+  {
+    "tag": "0004_crm",
+    "sql": [
+      "CREATE TABLE \"contacts\" (\n\t\"id\" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,\n\t\"org_id\" uuid NOT NULL,\n\t\"client_id\" uuid NOT NULL,\n\t\"name\" text NOT NULL,\n\t\"email\" text,\n\t\"phone\" text,\n\t\"role\" text,\n\t\"is_primary\" boolean DEFAULT false NOT NULL,\n\t\"created_by\" text,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\t\"updated_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\tCONSTRAINT \"contact_name_chk\" CHECK (char_length(\"contacts\".\"name\") between 1 and 120)\n);\n",
+      "\nCREATE TABLE \"deals\" (\n\t\"id\" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,\n\t\"org_id\" uuid NOT NULL,\n\t\"client_id\" uuid NOT NULL,\n\t\"contact_id\" uuid,\n\t\"title\" text NOT NULL,\n\t\"service\" text DEFAULT 'website' NOT NULL,\n\t\"stage\" text DEFAULT 'new' NOT NULL,\n\t\"value_cents\" bigint,\n\t\"billing\" text DEFAULT 'one_time' NOT NULL,\n\t\"source\" text DEFAULT 'other' NOT NULL,\n\t\"owner_id\" text,\n\t\"next_step\" text,\n\t\"follow_up_on\" date,\n\t\"lost_reason\" text,\n\t\"closed_at\" timestamp with time zone,\n\t\"idempotency_key\" text,\n\t\"version\" integer DEFAULT 1 NOT NULL,\n\t\"created_by\" text,\n\t\"updated_by\" text,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\t\"updated_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\tCONSTRAINT \"deal_title_chk\" CHECK (char_length(\"deals\".\"title\") between 1 and 160),\n\tCONSTRAINT \"deal_stage_chk\" CHECK (\"deals\".\"stage\" in ('new', 'contacted', 'audit', 'proposal', 'won', 'lost')),\n\tCONSTRAINT \"deal_service_chk\" CHECK (\"deals\".\"service\" in ('website', 'receptionist', 'text_back', 'crm', 'follow_up', 'other')),\n\tCONSTRAINT \"deal_billing_chk\" CHECK (\"deals\".\"billing\" in ('one_time', 'monthly')),\n\tCONSTRAINT \"deal_source_chk\" CHECK (\"deals\".\"source\" in ('website_audit', 'referral', 'outreach', 'other')),\n\tCONSTRAINT \"deal_value_chk\" CHECK (\"deals\".\"value_cents\" is null or (\"deals\".\"value_cents\" >= 0 and \"deals\".\"value_cents\" <= 100000000)),\n\tCONSTRAINT \"deal_closed_chk\" CHECK ((\"deals\".\"stage\" in ('won', 'lost')) = (\"deals\".\"closed_at\" is not null))\n);\n",
+      "\nCREATE TABLE \"interactions\" (\n\t\"id\" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,\n\t\"org_id\" uuid NOT NULL,\n\t\"client_id\" uuid NOT NULL,\n\t\"deal_id\" uuid,\n\t\"contact_id\" uuid,\n\t\"kind\" text NOT NULL,\n\t\"summary\" text NOT NULL,\n\t\"occurred_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\t\"created_by\" text,\n\t\"created_at\" timestamp with time zone DEFAULT now() NOT NULL,\n\tCONSTRAINT \"interaction_kind_chk\" CHECK (\"interactions\".\"kind\" in ('call', 'email', 'text', 'meeting', 'note')),\n\tCONSTRAINT \"interaction_summary_chk\" CHECK (char_length(\"interactions\".\"summary\") between 1 and 4000)\n);\n",
+      "\nALTER TABLE \"contacts\" ADD CONSTRAINT \"contacts_org_id_organizations_id_fk\" FOREIGN KEY (\"org_id\") REFERENCES \"public\".\"organizations\"(\"id\") ON DELETE cascade ON UPDATE no action;",
+      "\nALTER TABLE \"contacts\" ADD CONSTRAINT \"contacts_client_id_clients_id_fk\" FOREIGN KEY (\"client_id\") REFERENCES \"public\".\"clients\"(\"id\") ON DELETE cascade ON UPDATE no action;",
+      "\nALTER TABLE \"contacts\" ADD CONSTRAINT \"contacts_created_by_user_id_fk\" FOREIGN KEY (\"created_by\") REFERENCES \"public\".\"user\"(\"id\") ON DELETE set null ON UPDATE no action;",
+      "\nALTER TABLE \"deals\" ADD CONSTRAINT \"deals_org_id_organizations_id_fk\" FOREIGN KEY (\"org_id\") REFERENCES \"public\".\"organizations\"(\"id\") ON DELETE cascade ON UPDATE no action;",
+      "\nALTER TABLE \"deals\" ADD CONSTRAINT \"deals_client_id_clients_id_fk\" FOREIGN KEY (\"client_id\") REFERENCES \"public\".\"clients\"(\"id\") ON DELETE cascade ON UPDATE no action;",
+      "\nALTER TABLE \"deals\" ADD CONSTRAINT \"deals_contact_id_contacts_id_fk\" FOREIGN KEY (\"contact_id\") REFERENCES \"public\".\"contacts\"(\"id\") ON DELETE set null ON UPDATE no action;",
+      "\nALTER TABLE \"deals\" ADD CONSTRAINT \"deals_owner_id_user_id_fk\" FOREIGN KEY (\"owner_id\") REFERENCES \"public\".\"user\"(\"id\") ON DELETE set null ON UPDATE no action;",
+      "\nALTER TABLE \"deals\" ADD CONSTRAINT \"deals_created_by_user_id_fk\" FOREIGN KEY (\"created_by\") REFERENCES \"public\".\"user\"(\"id\") ON DELETE set null ON UPDATE no action;",
+      "\nALTER TABLE \"deals\" ADD CONSTRAINT \"deals_updated_by_user_id_fk\" FOREIGN KEY (\"updated_by\") REFERENCES \"public\".\"user\"(\"id\") ON DELETE set null ON UPDATE no action;",
+      "\nALTER TABLE \"interactions\" ADD CONSTRAINT \"interactions_org_id_organizations_id_fk\" FOREIGN KEY (\"org_id\") REFERENCES \"public\".\"organizations\"(\"id\") ON DELETE cascade ON UPDATE no action;",
+      "\nALTER TABLE \"interactions\" ADD CONSTRAINT \"interactions_client_id_clients_id_fk\" FOREIGN KEY (\"client_id\") REFERENCES \"public\".\"clients\"(\"id\") ON DELETE cascade ON UPDATE no action;",
+      "\nALTER TABLE \"interactions\" ADD CONSTRAINT \"interactions_deal_id_deals_id_fk\" FOREIGN KEY (\"deal_id\") REFERENCES \"public\".\"deals\"(\"id\") ON DELETE set null ON UPDATE no action;",
+      "\nALTER TABLE \"interactions\" ADD CONSTRAINT \"interactions_contact_id_contacts_id_fk\" FOREIGN KEY (\"contact_id\") REFERENCES \"public\".\"contacts\"(\"id\") ON DELETE set null ON UPDATE no action;",
+      "\nALTER TABLE \"interactions\" ADD CONSTRAINT \"interactions_created_by_user_id_fk\" FOREIGN KEY (\"created_by\") REFERENCES \"public\".\"user\"(\"id\") ON DELETE set null ON UPDATE no action;",
+      "\nCREATE UNIQUE INDEX \"contact_primary_uq\" ON \"contacts\" USING btree (\"client_id\") WHERE \"contacts\".\"is_primary\";",
+      "\nCREATE INDEX \"contact_client_idx\" ON \"contacts\" USING btree (\"client_id\");",
+      "\nCREATE UNIQUE INDEX \"deal_idempotency_uq\" ON \"deals\" USING btree (\"org_id\",\"idempotency_key\");",
+      "\nCREATE INDEX \"deal_org_stage_idx\" ON \"deals\" USING btree (\"org_id\",\"stage\");",
+      "\nCREATE INDEX \"deal_org_follow_idx\" ON \"deals\" USING btree (\"org_id\",\"follow_up_on\");",
+      "\nCREATE INDEX \"deal_client_idx\" ON \"deals\" USING btree (\"client_id\");",
+      "\nCREATE INDEX \"interaction_client_idx\" ON \"interactions\" USING btree (\"client_id\",\"occurred_at\");",
+      "\nCREATE INDEX \"interaction_deal_idx\" ON \"interactions\" USING btree (\"deal_id\");",
+      "\n-- Same lockdown as 0003: the API roles never reach these tables directly.\nALTER TABLE \"contacts\" ENABLE ROW LEVEL SECURITY;",
+      "\nALTER TABLE \"deals\" ENABLE ROW LEVEL SECURITY;",
+      "\nALTER TABLE \"interactions\" ENABLE ROW LEVEL SECURITY;",
+      "\n-- Each client's existing contact becomes its primary contact.\nINSERT INTO \"contacts\" (\"org_id\", \"client_id\", \"name\", \"email\", \"is_primary\", \"created_by\", \"created_at\", \"updated_at\")\nSELECT \"org_id\", \"id\", left(coalesce(nullif(trim(\"contact_name\"), ''), \"contact_email\"), 120), \"contact_email\", true, \"created_by\", \"created_at\", \"updated_at\"\nFROM \"clients\"\nWHERE nullif(trim(\"contact_name\"), '') IS NOT NULL OR \"contact_email\" IS NOT NULL;\n"
+    ],
+    "bps": true,
+    "folderMillis": 1796166622204,
+    "hash": "64e665985b0dccae3ec3de0c6807a01c907b58be5ce4b193b5df3df44458eb69"
   }
 ];

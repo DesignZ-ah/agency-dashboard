@@ -20,13 +20,14 @@ import { LUME_MAX_INPUT_CHARS } from '../../../shared/schemas.ts';
 import { formatInstant } from '../../../shared/dates.ts';
 import type { LumeAction, LumeMessage, LumeStreamEvent, RecordRef } from '../../../shared/types.ts';
 
-type Page = 'dashboard' | 'calendar' | 'tasks' | 'projects' | 'project' | 'clients' | 'profit' | 'settings' | 'other';
+type Page = 'dashboard' | 'calendar' | 'tasks' | 'projects' | 'project' | 'clients' | 'client' | 'pipeline' | 'profit' | 'settings' | 'other';
 
 const pageOf = (path: string): Page => {
   if (path === '/app' || path === '/app/') return 'dashboard';
   if (path.startsWith('/app/projects/')) return 'project';
+  if (path.startsWith('/app/clients/')) return 'client';
   const seg = path.split('/')[2] as Page | undefined;
-  return seg && ['calendar', 'tasks', 'projects', 'clients', 'profit', 'settings'].includes(seg) ? seg : 'other';
+  return seg && ['calendar', 'tasks', 'projects', 'clients', 'pipeline', 'profit', 'settings'].includes(seg) ? seg : 'other';
 };
 
 const STARTERS: Record<Page, string[]> = {
@@ -35,7 +36,9 @@ const STARTERS: Record<Page, string[]> = {
   tasks: ['Which tasks are overdue?', 'What deadlines do we have this week?', 'What should I focus on today?', 'Which of my tasks can wait until next week?'],
   projects: ['Which projects need attention this week?', 'Draft a launch task list for our next launch.', 'Summarise where each active project stands.', 'What deadlines do we have this week?'],
   project: ['What are the practical next steps for this project?', 'Draft a client review task list for this project.', 'What’s overdue on this project?', 'Schedule a kickoff call for this project.'],
-  clients: ['Which clients have active projects?', 'Which client work is due this week?', 'What should I prepare for upcoming client meetings?', 'How close are we to our monthly profit goal?'],
+  clients: ['Which clients haven’t we contacted in a while?', 'Which clients have active projects?', 'What should I prepare for upcoming client meetings?', 'Which leads have open deals?'],
+  client: ['Summarise where we stand with this client.', 'What should I say on my next call with them?', 'What’s open with this client?', 'Draft a follow-up task for this client.'],
+  pipeline: ['Which follow-ups are due today?', 'Which deals are closest to closing?', 'Summarise the pipeline for this week.', 'Which leads have gone quiet?'],
   profit: ['How close are we to our monthly profit goal?', 'How does this month compare with the last two?', 'Which projects could bring in profit this month?', 'What’s left to reach the target?'],
   settings: ['What can you help me with?', 'What should I focus on today?', 'Which tasks are overdue?', 'Help me prepare a weekly agenda.'],
   other: ['What should I focus on today?', 'Help me prepare a weekly agenda.', 'Which tasks are overdue?', 'How close are we to our monthly profit goal?'],

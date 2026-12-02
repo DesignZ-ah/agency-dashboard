@@ -23,6 +23,8 @@ const TasksPage = page(() => import('./features/tasks/TasksPage.tsx'), 'TasksPag
 const ProjectsPage = page(() => import('./features/projects/ProjectsPage.tsx'), 'ProjectsPage');
 const ProjectPage = page(() => import('./features/projects/ProjectPage.tsx'), 'ProjectPage');
 const ClientsPage = page(() => import('./features/clients/ClientsPage.tsx'), 'ClientsPage');
+const ClientPage = page(() => import('./features/clients/ClientPage.tsx'), 'ClientPage');
+const PipelinePage = page(() => import('./features/crm/PipelinePage.tsx'), 'PipelinePage');
 const NotesPage = page(() => import('./features/notes/NotesPage.tsx'), 'NotesPage');
 const ProfitPage = page(() => import('./features/profit/ProfitPage.tsx'), 'ProfitPage');
 const SettingsPage = page(() => import('./features/settings/SettingsPage.tsx'), 'SettingsPage');
@@ -66,7 +68,9 @@ const router = createBrowserRouter([
       { path: 'notes', element: <NotesPage /> },
       { path: 'projects', element: <ProjectsPage /> },
       { path: 'projects/:id', element: <ProjectPage /> },
+      { path: 'pipeline', element: <PipelinePage /> },
       { path: 'clients', element: <ClientsPage /> },
+      { path: 'clients/:id', element: <ClientPage /> },
       { path: 'profit', element: <ProfitPage /> },
       { path: 'settings', element: <SettingsPage /> },
       { path: 'settings/:tab', element: <SettingsPage /> },

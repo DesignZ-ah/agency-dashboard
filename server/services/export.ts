@@ -7,7 +7,7 @@ import { logActivity } from './activity.ts';
 
 export async function exportWorkspace(orgId: string, actorId: string) {
   const [org] = await db.select().from(schema.organizations).where(eq(schema.organizations.id, orgId));
-  const [members, clients, projects, tasks, events, entries, goals, notes] = await Promise.all([
+  const [members, clients, projects, tasks, events, entries, goals, notes, contacts, deals, interactions] = await Promise.all([
     listMembers(orgId),
     db.select().from(schema.clients).where(eq(schema.clients.orgId, orgId)).orderBy(asc(schema.clients.name)),
     db.select().from(schema.projects).where(eq(schema.projects.orgId, orgId)).orderBy(asc(schema.projects.createdAt)),
@@ -16,6 +16,9 @@ export async function exportWorkspace(orgId: string, actorId: string) {
     db.select().from(schema.profitEntries).where(eq(schema.profitEntries.orgId, orgId)).orderBy(asc(schema.profitEntries.entryDate)),
     db.select().from(schema.profitGoals).where(eq(schema.profitGoals.orgId, orgId)).orderBy(asc(schema.profitGoals.month)),
     db.select().from(schema.notes).where(eq(schema.notes.orgId, orgId)).orderBy(asc(schema.notes.createdAt)),
+    db.select().from(schema.contacts).where(eq(schema.contacts.orgId, orgId)).orderBy(asc(schema.contacts.createdAt)),
+    db.select().from(schema.deals).where(eq(schema.deals.orgId, orgId)).orderBy(asc(schema.deals.createdAt)),
+    db.select().from(schema.interactions).where(eq(schema.interactions.orgId, orgId)).orderBy(asc(schema.interactions.occurredAt)),
   ]);
   const taskIds = tasks.map((t) => t.id);
   const eventIds = events.map((e) => e.id);
@@ -34,7 +37,7 @@ export async function exportWorkspace(orgId: string, actorId: string) {
   };
   return {
     exportedAt: new Date().toISOString(),
-    format: 'lumera-creative-export/1',
+    format: 'lumera-creative-export/2',
     workspace: { name: org.name, timezone: org.timezone, weekStartsOn: org.weekStartsOn, defaultTargetCents: org.defaultTargetCents, isDemo: org.isDemo },
     members: members.map((m) => ({ id: m.id, name: m.name, email: m.email, role: m.role, jobTitle: m.jobTitle, joinedAt: m.joinedAt })),
     clients: clients.map(strip),
@@ -53,6 +56,9 @@ export async function exportWorkspace(orgId: string, actorId: string) {
     profitEntries: entries.map(strip),
     profitGoals: goals.map(({ orgId: _o, ...g }) => g),
     notes: notes.map(strip),
+    contacts: contacts.map(strip),
+    deals: deals.map(strip),
+    interactions: interactions.map(strip),
   };
 }
 
@@ -107,6 +113,39 @@ export async function tasksCsv(orgId: string, actorId: string) {
       t.completedAt,
       t.createdAt,
       t.deletedAt ? 'yes' : '',
+    ]),
+  );
+}
+
+export async function dealsCsv(orgId: string, actorId: string) {
+  const members = new Map((await listMembers(orgId)).map((m) => [m.id, m.name]));
+  const rows = await db
+    .select({ d: schema.deals, client: schema.clients.name, contact: schema.contacts.name, email: schema.contacts.email, phone: schema.contacts.phone })
+    .from(schema.deals)
+    .innerJoin(schema.clients, eq(schema.clients.id, schema.deals.clientId))
+    .leftJoin(schema.contacts, eq(schema.contacts.id, schema.deals.contactId))
+    .where(eq(schema.deals.orgId, orgId))
+    .orderBy(asc(schema.deals.createdAt));
+  await logActivity(db, { orgId, actorId, verb: 'exported', entityType: 'export', summary: 'exported deals (CSV)', restricted: true });
+  return toCsv(
+    ['deal', 'client', 'contact', 'email', 'phone', 'stage', 'service', 'value_usd', 'billing', 'source', 'owner', 'next_step', 'follow_up_on', 'lost_reason', 'closed_at', 'created_at'],
+    rows.map(({ d, client, contact, email, phone }) => [
+      d.title,
+      client,
+      contact,
+      email,
+      phone,
+      d.stage,
+      d.service,
+      d.valueCents === null ? '' : (d.valueCents / 100).toFixed(2),
+      d.billing,
+      d.source,
+      d.ownerId ? (members.get(d.ownerId) ?? 'Former member') : '',
+      d.nextStep,
+      d.followUpOn,
+      d.lostReason,
+      d.closedAt,
+      d.createdAt,
     ]),
   );
 }

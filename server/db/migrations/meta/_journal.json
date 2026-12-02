@@ -29,6 +29,13 @@
       "when": 1791500794061,
       "tag": "0003_supabase_lockdown",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796166622204,
+      "tag": "0004_crm",
+      "breakpoints": true
     }
   ]
 }

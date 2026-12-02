@@ -4,7 +4,9 @@ import { Avatar, Button, EmptyState, Skeleton } from '../../components/ui.tsx';
 import { Icon } from "../../lib/icons.tsx";
 import { revealChildren } from '../../lib/motion.ts';
 import { relativeTime } from '../../lib/format.ts';
-import { useActivity, useEvents, useMembers, useNotes, useProjects, useTasks } from '../../lib/queries.ts';
+import { useActivity, useDeals, useEvents, useMembers, useNotes, usePipelineSummary, useProjects, useTasks } from '../../lib/queries.ts';
+import { dealValue, followUpInfo } from '../crm/crmUi.tsx';
+import { formatCents } from '../../../shared/money.ts';
 import { AddedBy } from '../../components/AddedBy.tsx';
 import { NoteCard } from '../notes/NotesPage.tsx';
 import { useUI } from '../shell/ui.tsx';
@@ -38,6 +40,9 @@ export function DashboardPage() {
           </h1>
         </div>
         <div className="quick-actions" role="group" aria-label="Quick actions">
+          <Button variant="secondary" size="sm" icon="pipeline" onClick={() => ui.openDealEditor()}>
+            Deal
+          </Button>
           <Button variant="secondary" size="sm" icon="tasks" onClick={() => ui.openNewTask({ assigneeIds: [me.user.id], dueDate: today })}>
             Task
           </Button>
@@ -82,6 +87,9 @@ export function DashboardPage() {
               <GoalCard compact />
             </div>
           )}
+          <div data-reveal>
+            <SalesCard />
+          </div>
           <div data-reveal>
             <Upcoming />
           </div>
@@ -222,6 +230,69 @@ function MyPriorities() {
         {q.data?.items.map((t) => (
           <TaskRow key={t.id} task={t} today={today} compact />
         ))}
+      </div>
+    </section>
+  );
+}
+
+function SalesCard() {
+  const me = useMeData();
+  const ui = useUI();
+  const today = todayIn(tzOf(me));
+  const summary = usePipelineSummary().data;
+  const due = useDeals({ followUps: 1 });
+  return (
+    <section className="card" aria-labelledby="sales-title">
+      <div className="card-header">
+        <h2 className="card-title" id="sales-title">
+          <Icon name="pipeline" size={18} /> Sales
+        </h2>
+        <Link to="/app/pipeline" className="btn btn-ghost btn-sm">
+          Pipeline
+        </Link>
+      </div>
+      <div className="card-body stack">
+        {summary && (
+          <dl className="goal-stats">
+            <div>
+              <dt>Open</dt>
+              <dd className="mono-num">{formatCents(summary.openOneTimeCents)}</dd>
+            </div>
+            <div>
+              <dt>Monthly</dt>
+              <dd className="mono-num">{formatCents(summary.openMonthlyCents)}</dd>
+            </div>
+            <div>
+              <dt>Won this month</dt>
+              <dd className="mono-num">{summary.wonThisMonthCount}</dd>
+            </div>
+          </dl>
+        )}
+        {due.isPending && <Skeleton h={40} />}
+        {due.data?.length === 0 && <p className="muted-sm">No follow-ups due. Nice.</p>}
+        {due.data && due.data.length > 0 && (
+          <ul className="mini-list">
+            {due.data.slice(0, 5).map((d) => {
+              const fu = followUpInfo(d.followUpOn, today, false);
+              return (
+                <li key={d.id}>
+                  <button type="button" className="mini-item mini-3" onClick={() => ui.openDeal(d.id)}>
+                    <span className={`mini-date due-${fu.tone}`}>{fu.tone === 'today' ? 'Today' : 'Late'}</span>
+                    <span className="mini-title">
+                      {d.title} · {d.clientName}
+                    </span>
+                    <span className="muted-sm mono-num">{dealValue(d, '')}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {due.data && due.data.length > 5 && (
+          <Link to="/app/pipeline?view=followups" className="muted-sm">
+            +{due.data.length - 5} more follow-ups
+          </Link>
+        )}
       </div>
     </section>
   );
