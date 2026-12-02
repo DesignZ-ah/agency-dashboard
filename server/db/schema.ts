@@ -331,6 +331,8 @@ export const deals = pgTable(
     followUpOn: date('follow_up_on', { mode: 'string' }),
     lostReason: text('lost_reason'),
     closedAt: ts('closed_at'),
+    /** The project started from this deal once it was won. */
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'set null' }),
     idempotencyKey: text('idempotency_key'),
     version: integer('version').notNull().default(1),
     createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
@@ -350,6 +352,7 @@ export const deals = pgTable(
     index('deal_org_stage_idx').on(t.orgId, t.stage),
     index('deal_org_follow_idx').on(t.orgId, t.followUpOn),
     index('deal_client_idx').on(t.clientId),
+    uniqueIndex('deal_project_uq').on(t.projectId),
   ],
 );
 
@@ -664,7 +667,7 @@ export const lumeActions = pgTable(
     resolvedAt: ts('resolved_at'),
   },
   (t) => [
-    check('lume_action_kind_chk', sql`${t.kind} in ('create_task', 'update_task', 'create_event', 'create_tasks')`),
+    check('lume_action_kind_chk', sql`${t.kind} in ('create_task', 'update_task', 'create_event', 'create_tasks', 'log_interaction')`),
     check('lume_action_status_chk', sql`${t.status} in ('proposed', 'confirmed', 'cancelled', 'failed')`),
     index('lume_action_conv_idx').on(t.conversationId),
   ],

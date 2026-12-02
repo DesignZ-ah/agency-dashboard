@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 
 const dir = mkdtempSync(join(tmpdir(), 'lumera-mcp-'));
-Object.assign(process.env, { NODE_ENV: 'development', DATABASE_URL: '', DATA_DIR: dir, SLACK_CLIENT_ID: 'fixture', SLACK_CLIENT_SECRET: 'fixture',
+Object.assign(process.env, { NODE_ENV: 'development', APP_URL: 'http://localhost:5173', DATABASE_URL: '', DATA_DIR: dir, SLACK_CLIENT_ID: 'fixture', SLACK_CLIENT_SECRET: 'fixture',
   LUME_MCP_SERVERS: JSON.stringify([{ id: 'docs', label: 'Docs', url: 'https://docs.example/mcp', readTools: ['search_docs'], auth: 'bearer' }]) });
 const { db, schema, closeDb } = await import('../server/db/client.ts');
 const { beginSlack, finishSlack, connections, connect, disconnect, provider, readConnection } = await import('../server/lume/connections.ts');
@@ -32,7 +32,7 @@ globalThis.fetch = async (input, init) => {
   if (id === undefined) return new Response(null, { status: 202 });
   let result;
   if (method === 'initialize') result = { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } };
-  else if (method === 'tools/list') result = { tools: ['slack_search_public','search_docs','send_message'].map(name => ({ name, inputSchema: { type: 'object' } })) };
+  else if (method === 'tools/list') result = { tools: ['slack_search_public','slack_read_thread','slack_send_message','slack_create_canvas','search_docs','send_message'].map(name => ({ name, inputSchema: { type: 'object' } })) };
   else {
     assert.equal(method, 'tools/call');
     assert.equal(request.headers.get('Authorization'), 'Bearer ' + (params.name === 'slack_search_public' ? 'fresh' : 'personal-token'));
@@ -54,7 +54,14 @@ try {
   assert.equal(authorization.hostname, 'slack.com');
   assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256');
   await assert.rejects(finishSlack(afrid, state, 'test'), /Restart/);
+  assert.equal(authorization.origin + authorization.pathname, 'https://slack.com/oauth/v2_user/authorize');
+  assert.equal(authorization.searchParams.get('redirect_uri'), 'http://localhost:5173/app/settings/lume');
+  assert.equal(authorization.searchParams.get('scope'), 'search:read.public channels:history');
   await finishSlack(sam, state, 'test');
+  await assert.rejects(finishSlack(sam, state.slice(0, -2) + 'xx', 'test'), /Restart/);
+  const slackTools = await readConnection(sam, 'slack') as { name: string }[];
+  assert.deepEqual(slackTools.map(t => t.name).sort(), ['slack_read_thread', 'slack_search_public']);
+  await assert.rejects(readConnection(sam, 'slack', 'slack_send_message'), /outside/);
   assert.deepEqual(await readConnection(sam, 'slack', 'slack_search_public'), { data: 'Kickoff is Friday' });
   assert.equal(refreshes, 1);
   await connect(sam, provider('docs'), { token: 'personal-token' });

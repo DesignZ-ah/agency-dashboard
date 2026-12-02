@@ -192,6 +192,7 @@ export interface ProjectInput {
   color: string;
   templates: Stage[];
   newClientName?: string;
+  dealId?: string;
   idempotencyKey?: string;
 }
 
@@ -214,6 +215,17 @@ export async function createProject(actor: Actor, tz: string, input: ProjectInpu
         clientId = c.id;
         await logActivity(tx, { orgId: actor.orgId, actorId: actor.userId, verb: 'created', entityType: 'client', entityId: c.id, summary: `added client ${input.newClientName}` });
       } else await assertClient(actor.orgId, clientId, tx as never);
+      // A project started from a won deal belongs to that deal's client.
+      let dealTitle: string | null = null;
+      if (input.dealId) {
+        const [deal] = await tx.select().from(schema.deals).where(and(eq(schema.deals.orgId, actor.orgId), eq(schema.deals.id, input.dealId))).for('update');
+        if (!deal) throw new ApiError(422, 'invalid', 'That deal isn’t in this workspace.', { fields: { dealId: 'Pick a deal from this workspace.' } });
+        if (deal.stage !== 'won') throw new ApiError(409, 'deal_not_won', 'Mark the deal as won before starting its project.');
+        if (deal.projectId) throw new ApiError(409, 'deal_has_project', 'This deal already has a project. Open it from the deal.');
+        if (clientId && clientId !== deal.clientId) throw new ApiError(422, 'invalid', 'The project must be for the deal’s client.', { fields: { clientId: 'Use the deal’s client.' } });
+        clientId = deal.clientId;
+        dealTitle = deal.title;
+      }
       if (input.leadId) await assertMembers(tx, actor.orgId, [input.leadId], 'leadId');
       const [p] = await tx
         .insert(P)
@@ -233,6 +245,10 @@ export async function createProject(actor: Actor, tz: string, input: ProjectInpu
         })
         .returning({ id: P.id });
       await logActivity(tx, { orgId: actor.orgId, actorId: actor.userId, verb: 'created', entityType: 'project', entityId: p.id, summary: `created project ${input.name}` });
+      if (input.dealId) {
+        await tx.update(schema.deals).set({ projectId: p.id, version: sql`${schema.deals.version} + 1`, updatedBy: actor.userId, updatedAt: new Date() }).where(eq(schema.deals.id, input.dealId));
+        await logActivity(tx, { orgId: actor.orgId, actorId: actor.userId, verb: 'updated', entityType: 'deal', entityId: input.dealId, summary: `started project ${input.name} for ${dealTitle}` });
+      }
       let tasksCreated = 0;
       const assigned: { id: string; title: string; users: string[] }[] = [];
       const ordered = STAGES.map((s) => s.value).filter((s) => input.templates.includes(s));
@@ -257,13 +273,13 @@ export async function createProject(actor: Actor, tz: string, input: ProjectInpu
       if (isUniqueViolation(err, 'client_org_name_uq')) throw duplicateClient();
       throw err;
     });
-  publish(actor.orgId, { topics: ['projects', 'clients', 'tasks', 'activity'], actorId: actor.userId });
+  publish(actor.orgId, { topics: ['projects', 'clients', 'tasks', 'activity', ...(input.dealId ? (['deals'] as const) : [])], actorId: actor.userId });
   if (result.assigned.length && input.leadId && input.leadId !== actor.userId)
     await notifyAssigned(actor, result.assigned[0].id, `${result.tasksCreated} starter tasks for ${input.name}`, [input.leadId]);
   return { project: await getProject(actor.orgId, tz, result.id), tasksCreated: result.tasksCreated };
 }
 
-type ProjectChanges = Partial<Omit<ProjectInput, 'templates' | 'newClientName' | 'idempotencyKey'>>;
+type ProjectChanges = Partial<Omit<ProjectInput, 'templates' | 'newClientName' | 'dealId' | 'idempotencyKey'>>;
 
 export async function updateProject(actor: Actor, tz: string, id: string, changes: ProjectChanges, base: Record<string, unknown>): Promise<Project> {
   await db.transaction(async (tx) => {

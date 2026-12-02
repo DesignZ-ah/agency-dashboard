@@ -188,6 +188,8 @@ export const projectSchema = z
     templates: z.array(stageSchema).max(6).default([]),
     /** New client created in the same step. */
     newClientName: z.string().trim().min(1).max(120).optional(),
+    /** A won deal this project delivers; links the two. */
+    dealId: z.string().uuid().optional(),
   })
   .refine((p) => !p.startDate || !p.dueDate || p.dueDate >= p.startDate, { message: 'The due date must be on or after the start date.', path: ['dueDate'] });
 
@@ -350,6 +352,8 @@ export const lumeChatSchema = z.object({
   page: z.enum(['dashboard', 'calendar', 'tasks', 'projects', 'project', 'clients', 'client', 'pipeline', 'profit', 'settings', 'other']).default('other'),
   timezone: timezoneSchema.optional(),
   retryOf: uuidSchema.optional(),
+  /** One-off model choice for this message only. Without it Lume uses the default (Haiku), unless the message says "use Sonnet". */
+  model: z.enum(['default', 'sonnet']).optional(),
 });
 
 // ─── Notes ───────────────────────────────────────────────────────────────

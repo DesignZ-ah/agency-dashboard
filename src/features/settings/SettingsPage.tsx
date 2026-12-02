@@ -504,7 +504,7 @@ function LumeSettings() {
           Delete my Lume conversations
         </Button>
       </Section>
-      <Section title="My MCP connections" description="Connect your accounts so Lume can look things up when you ask. Retrieved information is sent to Claude as part of your chat.">
+      <Section title="My connections" description="Connect your own Slack (and any other services the server allows) so Lume can search and read them when you ask. Only you can use your connection. Lume can’t post, send or change anything there; it gives you drafts to paste. What it reads is sent to Claude as part of your chat.">
         <McpConnections />
       </Section>
       {can(me, 'data.export') && <ExportSection />}

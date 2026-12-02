@@ -79,7 +79,10 @@ if (isProd && demoSetting === 'on') problems.push('LUME_DEMO_MODE=on is not allo
 export const lumeConfig = {
   /** live: Claude via ANTHROPIC_API_KEY. demo: development-only scripted answers over real records. */
   mode: (hasKey && demoSetting !== 'on' ? 'live' : !isProd && demoSetting !== 'off' ? 'demo' : 'unconfigured') as 'live' | 'demo' | 'unconfigured',
-  model: process.env.LUME_MODEL ?? 'claude-opus-5',
+  /** Default for chat and daily briefings. */
+  model: process.env.LUME_MODEL || 'claude-haiku-5-5',
+  /** Used only for a message where someone asks for Sonnet ("Use Sonnet for this"). */
+  sonnetModel: process.env.LUME_SONNET_MODEL || 'claude-sonnet-5-5',
   effort: (process.env.LUME_EFFORT ?? 'medium') as 'low' | 'medium' | 'high' | 'xhigh' | 'max',
   maxOutputTokens: int('LUME_MAX_OUTPUT_TOKENS', 4096),
   requestTimeoutMs: int('LUME_TIMEOUT_MS', 90_000),

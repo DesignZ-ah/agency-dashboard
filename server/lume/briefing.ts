@@ -5,6 +5,7 @@
 import { and, eq } from 'drizzle-orm';
 import { db, schema } from '../db/client.ts';
 import { lumeConfig } from '../env.ts';
+import { ensureAvailable, modelErrorFor } from './models.ts';
 import { ApiError } from '../http.ts';
 import { log } from '../log.ts';
 import { client, mapClaudeError } from './claude.ts';
@@ -100,6 +101,8 @@ function demoWrite(ctx: LumeCtx, f: BriefingFacts, scope: 'personal' | 'team'): 
 
 async function liveWrite(ctx: LumeCtx, f: BriefingFacts, scope: 'personal' | 'team') {
   const facts = factsForModel(ctx, f);
+  // Briefings always use the default model (Haiku); never a silent substitute.
+  await ensureAvailable('default');
   const res = await client!.messages.create({
     model: lumeConfig.model,
     max_tokens: 1500,
@@ -176,7 +179,7 @@ export async function getBriefing(ctx: LumeCtx, scope: 'personal' | 'team', refr
       });
     return { ...base, generatedAt: generatedAt.toISOString(), demo, model: demo ? null : lumeConfig.model, ...written, aiError: null };
   } catch (err) {
-    const e = mapClaudeError(err);
+    const e = mapClaudeError(modelErrorFor(err, 'default') ?? err);
     log.warn('lume.briefing_failed', { code: e.code });
     return { ...base, generatedAt: new Date().toISOString(), demo: false, model: null, summary: '', priorities: [], aiError: e.message };
   }

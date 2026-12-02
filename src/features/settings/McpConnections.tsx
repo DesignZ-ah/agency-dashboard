@@ -52,7 +52,8 @@ export function McpConnections() {
     {list.isPending && <p>Loading connections…</p>}
     {(error || list.isError) && <Notice tone="danger">{error || errorMessage(list.error)}</Notice>}
     {list.data?.map(p => <div className="form-grid" key={p.id}>
-      <p><strong>{p.label}</strong> · {p.connected ? 'Connected' : p.ready ? 'Available' : 'Needs Slack app setup'}</p>
+      <p><strong>{p.label}</strong> · {p.connected ? 'Connected' : p.ready ? 'Not connected' : 'Needs Slack app setup'}</p>
+      {p.auth === 'slack' && p.ready && <p className="field-hint">Signs in with your own Slack account through Slack. Lume gets search and read access to public channels only.</p>}
       {!p.ready && <p className="field-hint">Add the Lumera Slack app credentials to the CRM server to enable sign-in.</p>}
       {!p.connected && p.auth === 'bearer' && <Field label={p.label + ' access token'} htmlFor={'mcp-' + p.id}>
         <input id={'mcp-' + p.id} className="input" type="password" autoComplete="off" value={tokens[p.id] ?? ''}

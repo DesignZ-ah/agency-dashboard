@@ -79,9 +79,10 @@ export const templates = {
   }),
   invite: (to: string, orgName: string, inviter: string, role: string, link: string): MailMessage => ({
     to,
-    subject: `${inviter} invited you to ${orgName}`,
+    // The first owner is invited by the setup script, not by a person.
+    subject: inviter === orgName ? `You’re invited to ${orgName}` : `${inviter} invited you to ${orgName}`,
     heading: `Join ${orgName}`,
-    intro: `${inviter} invited you to the ${orgName} workspace as ${role === 'member' ? 'a member' : 'an ' + role}. Open your invitation and set your password to join. The invitation expires in 7 days.`,
+    intro: `${inviter === orgName ? 'You’re invited' : `${inviter} invited you`} to the ${orgName} workspace as ${role === 'member' ? 'a member' : 'an ' + role}. Open your invitation and set your password to join. The invitation expires in 7 days.`,
     actionLabel: 'Join Lumera Creative',
     link,
     footnote: 'Didn’t expect this? You can ignore it; the invitation expires on its own.',

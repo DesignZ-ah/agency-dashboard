@@ -31,7 +31,9 @@ services:
       - key: ANTHROPIC_API_KEY
         sync: false
       - key: LUME_MODEL
-        value: claude-opus-5
+        value: claude-haiku-5-5
+      - key: LUME_SONNET_MODEL
+        value: claude-sonnet-5-5
 
 databases:
   - name: lumera-db

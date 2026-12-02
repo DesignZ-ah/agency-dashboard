@@ -18,6 +18,7 @@ export interface DealDefaults {
 export interface ProjectDefaults {
   name?: string;
   clientId?: string;
+  dealId?: string;
 }
 export interface EventDefaults {
   date?: string;

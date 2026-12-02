@@ -68,7 +68,7 @@ account.get('/me', async (c) => {
       : null,
     pendingInvitations: invites,
     locked,
-    lume: { mode: lumeConfig.mode, model: lumeConfig.mode === 'live' ? lumeConfig.model : null },
+    lume: { mode: lumeConfig.mode, model: lumeConfig.mode === 'live' ? lumeConfig.model : null, sonnetModel: lumeConfig.mode === 'live' ? lumeConfig.sonnetModel : null },
   };
   return c.json(me);
 });

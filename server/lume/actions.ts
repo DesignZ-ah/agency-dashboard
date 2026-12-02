@@ -10,9 +10,11 @@ import { ApiError, notFound } from '../http.ts';
 import { createTask, getTask, insertTask, notifyAssigned, updateTask, findSimilarOpenTask, type Actor } from '../services/tasks.ts';
 import { createEvent, findConflicts, getEventForUser, eventHref, toStorage, type EventInput } from '../services/events.ts';
 import { assertMembers } from '../services/members.ts';
+import { createInteraction } from '../services/crm.ts';
 import { publish } from '../realtime.ts';
 import { log } from '../log.ts';
 import { formatInstant, isHHMM, isISODate, zonedToUtc } from '../../shared/dates.ts';
+import { kindLabel } from '../../shared/crm.ts';
 import type { ActionPayload, ActionWarning, LumeAction, ProposedEvent, ProposedTask, RecordRef, Task } from '../../shared/types.ts';
 import type { LumeCtx } from './tools.ts';
 
@@ -53,6 +55,14 @@ const inputs = {
     location: z.string().max(300).optional(),
     description: z.string().max(4000).optional(),
     visibility: z.enum(['team', 'private']).optional(),
+  }),
+  propose_log_interaction: z.object({
+    client_id: z.string().uuid(),
+    deal_id: z.string().uuid().nullable().optional(),
+    contact_id: z.string().uuid().nullable().optional(),
+    kind: z.enum(['call', 'email', 'text', 'meeting', 'note']),
+    summary: z.string().trim().min(1).max(4000),
+    follow_up_on: dateStr.nullable().optional(),
   }),
 };
 
@@ -113,6 +123,8 @@ export async function warningsFor(ctx: Pick<LumeCtx, 'orgId' | 'userId' | 'tz' |
       if (similar) w.push({ code: 'duplicate', message: `An open task called “${similar.title}” already exists.` });
       if (pastDue(t.dueDate)) w.push({ code: 'past_date', message: `“${t.title}” would be due in the past (${t.dueDate}).` });
     }
+  } else if (payload.kind === 'log_interaction') {
+    if (pastDue(payload.log.followUpOn)) w.push({ code: 'past_date', message: `The follow-up date ${payload.log.followUpOn} is in the past.` });
   } else if (payload.kind === 'update_task') {
     if (pastDue(payload.update.dueDate)) w.push({ code: 'past_date', message: `The new due date ${payload.update.dueDate} is in the past.` });
   } else if (payload.kind === 'create_event') {
@@ -199,6 +211,27 @@ async function payloadFromTool(ctx: LumeCtx, name: string, raw: unknown): Promis
         },
       };
     }
+    case 'propose_log_interaction': {
+      const i = inputs.propose_log_interaction.parse(raw);
+      const [client] = await db.select({ id: schema.clients.id, name: schema.clients.name }).from(schema.clients).where(and(eq(schema.clients.orgId, ctx.orgId), eq(schema.clients.id, i.client_id)));
+      if (!client) throw new ApiError(422, 'invalid', `No client with id ${i.client_id}. Use list_clients or get_client to find it.`);
+      let dealTitle: string | null = null;
+      if (i.deal_id) {
+        const [d] = await db.select({ title: schema.deals.title }).from(schema.deals).where(and(eq(schema.deals.orgId, ctx.orgId), eq(schema.deals.clientId, client.id), eq(schema.deals.id, i.deal_id)));
+        if (!d) throw new ApiError(422, 'invalid', 'That deal isn’t with this client. Use get_client to find the right deal id.');
+        dealTitle = d.title;
+      } else if (i.follow_up_on) throw new ApiError(422, 'invalid', 'A follow-up date needs a deal. Include deal_id, or leave follow_up_on out.');
+      let contactName: string | null = null;
+      if (i.contact_id) {
+        const [k] = await db.select({ name: schema.contacts.name }).from(schema.contacts).where(and(eq(schema.contacts.orgId, ctx.orgId), eq(schema.contacts.clientId, client.id), eq(schema.contacts.id, i.contact_id)));
+        if (!k) throw new ApiError(422, 'invalid', 'That contact isn’t with this client. Use get_client to find the right contact id.');
+        contactName = k.name;
+      }
+      return {
+        kind: 'log_interaction',
+        log: { clientId: client.id, clientName: client.name, dealId: i.deal_id ?? null, dealTitle, contactId: i.contact_id ?? null, contactName, kind: i.kind, summary: i.summary, followUpOn: i.follow_up_on ?? null },
+      };
+    }
   }
   throw new ApiError(422, 'invalid', `Unknown proposal type ${name}.`);
 }
@@ -276,6 +309,20 @@ const editedPayload = z.discriminatedUnion('kind', [
       visibility: z.enum(['team', 'private']).optional(),
     }),
   }),
+  z.object({
+    kind: z.literal('log_interaction'),
+    log: z.object({
+      clientId: z.string().uuid(),
+      clientName: z.string(),
+      dealId: z.string().uuid().nullable(),
+      dealTitle: z.string().nullable(),
+      contactId: z.string().uuid().nullable(),
+      contactName: z.string().nullable(),
+      kind: z.enum(['call', 'email', 'text', 'meeting', 'note']),
+      summary: z.string().trim().min(1).max(4000),
+      followUpOn: dateStr.nullable(),
+    }),
+  }),
 ]);
 
 export async function confirmAction(actor: Actor, userTz: string, id: string, edited: unknown | undefined, force: boolean): Promise<LumeAction> {
@@ -337,6 +384,14 @@ export async function confirmAction(actor: Actor, userTz: string, id: string, ed
       const task = await updateTask(actor, u.taskId, changes, u.base as Record<string, unknown>, force);
       refs.push({ type: 'task', id: task.id, title: task.title, href: `/app/tasks?task=${task.id}` });
       message = u.status === 'done' ? 'Task marked complete.' : 'Task updated.';
+    } else if (payload.kind === 'log_interaction') {
+      // Saved through the same service as the client page's log form, with the
+      // confirming person's permissions; it only records what happened.
+      const l = payload.log;
+      const entry = await createInteraction(actor, { clientId: l.clientId, dealId: l.dealId, contactId: l.contactId, kind: l.kind, summary: l.summary, ...(l.dealId && l.followUpOn ? { followUpOn: l.followUpOn } : {}) });
+      refs.push({ type: 'client', id: l.clientId, title: l.clientName, href: `/app/clients/${l.clientId}` });
+      if (l.dealId) refs.push({ type: 'deal', id: l.dealId, title: l.dealTitle ?? 'Deal', href: `/app/pipeline?deal=${l.dealId}` });
+      message = `${kindLabel(entry.kind)} logged${l.followUpOn && l.dealId ? `; follow-up set for ${l.followUpOn}` : ''}.`;
     } else {
       const input = eventInputFrom(payload.event, key());
       toStorage(input); // validates times before writing

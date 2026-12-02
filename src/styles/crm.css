@@ -396,3 +396,12 @@
 .mini-item.mini-2 {
   grid-template-columns: minmax(0, 1fr) auto;
 }
+
+/* Lume: one-message model switch under the composer. */
+.lume-model-row {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}

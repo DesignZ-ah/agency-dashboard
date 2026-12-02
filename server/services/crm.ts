@@ -165,6 +165,7 @@ const toDeal = ({ d, clientName, contactName }: { d: typeof D.$inferSelect; clie
   followUpOn: d.followUpOn,
   lostReason: d.lostReason,
   closedAt: d.closedAt?.toISOString() ?? null,
+  projectId: d.projectId,
   version: d.version,
   createdBy: d.createdBy,
   createdAt: d.createdAt.toISOString(),

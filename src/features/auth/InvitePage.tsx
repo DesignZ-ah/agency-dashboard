@@ -18,7 +18,6 @@ export function InvitePage() {
   const me = useQuery({ queryKey: keys.me, queryFn: () => api.get<Me>('/me'), retry: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const next = encodeURIComponent(`/invite/${token}`);
 
   const accept = async () => {
     setBusy(true);
@@ -34,10 +33,12 @@ export function InvitePage() {
     }
   };
 
+  // Sign the other account out and stay here: a new teammate then sees the
+  // join form, and someone who already has an account can sign in from it.
   const switchAccount = async () => {
     await authClient.signOut();
-    qc.clear();
-    navigate(`/signin?next=${next}&email=${encodeURIComponent(invite.data?.email ?? '')}`);
+    qc.removeQueries({ queryKey: keys.me });
+    await me.refetch();
   };
 
   if (invite.isPending || me.isPending)
@@ -87,7 +88,7 @@ export function InvitePage() {
             You’re signed in as {me.data.user.email}. This invitation is for {inv.email}.
           </Notice>
           <Button variant="primary" onClick={switchAccount}>
-            Sign in as {inv.email}
+            Sign out and continue as {inv.email}
           </Button>
         </div>
       )}

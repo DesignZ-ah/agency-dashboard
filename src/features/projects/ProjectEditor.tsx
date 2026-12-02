@@ -5,7 +5,7 @@ import { Dialog } from '../../components/Dialog.tsx';
 import { Button, Checkbox, Field, Notice, describedBy } from '../../components/ui.tsx';
 import { useToast } from '../../components/Toast.tsx';
 import { api, ApiRequestError, errorMessage } from '../../lib/api.ts';
-import { invalidateWork, keys, useClients, useMembers } from '../../lib/queries.ts';
+import { invalidateCrm, invalidateWork, keys, useClients, useMembers } from '../../lib/queries.ts';
 import { newKey } from '../../lib/format.ts';
 import { useUI } from '../shell/ui.tsx';
 import { STAGES, STAGE_TEMPLATES, type Stage } from '../../../shared/templates.ts';
@@ -30,7 +30,7 @@ export function ProjectEditor() {
   );
 }
 
-function ProjectForm({ project, defaults }: { project: Project | null; defaults?: { name?: string; clientId?: string } }) {
+function ProjectForm({ project, defaults }: { project: Project | null; defaults?: { name?: string; clientId?: string; dealId?: string } }) {
   const ui = useUI();
   const qc = useQueryClient();
   const toast = useToast();
@@ -81,12 +81,13 @@ function ProjectForm({ project, defaults }: { project: Project | null; defaults?
         await api.patch(`/projects/${project.id}`, { changes: fields, base });
         toast({ tone: 'success', message: 'Project saved' });
       } else {
-        const res = await api.post<{ project: Project; tasksCreated: number }>('/projects', { ...fields, templates, newClientName: clientChoice === '__new' ? newClient.trim() : undefined, idempotencyKey: key });
+        const res = await api.post<{ project: Project; tasksCreated: number }>('/projects', { ...fields, templates, newClientName: clientChoice === '__new' ? newClient.trim() : undefined, dealId: defaults?.dealId, idempotencyKey: key });
         toast({ tone: 'success', message: `Created ${res.project.name}${res.tasksCreated ? ` with ${res.tasksCreated} starter tasks` : ''}` });
         navigate(`/app/projects/${res.project.id}`);
       }
       invalidateWork(qc);
       void qc.invalidateQueries({ queryKey: keys.clients });
+      if (defaults?.dealId) invalidateCrm(qc);
       ui.closeProjectEditor();
     } catch (err) {
       if (err instanceof ApiRequestError && Object.keys(err.fields).length) setErrors(err.fields);

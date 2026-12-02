@@ -118,10 +118,19 @@ function DealBody({ deal: d }: { deal: Deal & { interactions: Interaction[] } })
       {d.stage === 'won' && (
         <div className="deal-won">
           <Icon name="checkFilled" size={18} />
-          <span>Signed{d.closedAt ? ` ${formatInstant(d.closedAt, tz, { month: 'short', day: 'numeric' })}` : ''}. Set up the work as a project with starter tasks.</span>
-          <Button size="sm" variant="primary" icon="projects" onClick={() => ui.openProjectEditor(null, { name: d.title, clientId: d.clientId })}>
-            Start project
-          </Button>
+          <span>
+            Signed{d.closedAt ? ` ${formatInstant(d.closedAt, tz, { month: 'short', day: 'numeric' })}` : ''}.{' '}
+            {d.projectId ? 'The project for this work is set up.' : 'Set up the work as a project with starter tasks.'}
+          </span>
+          {d.projectId ? (
+            <Link className="btn btn-secondary btn-sm" to={`/app/projects/${d.projectId}`} onClick={() => ui.closeDeal()}>
+              Open project
+            </Link>
+          ) : (
+            <Button size="sm" variant="primary" icon="projects" onClick={() => ui.openProjectEditor(null, { name: d.title, clientId: d.clientId, dealId: d.id })}>
+              Start project
+            </Button>
+          )}
         </div>
       )}
 

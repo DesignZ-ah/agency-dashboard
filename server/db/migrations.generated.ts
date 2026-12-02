@@ -225,5 +225,18 @@ export const MIGRATIONS: EmbeddedMigration[] = [
     "bps": true,
     "folderMillis": 1796174537471,
     "hash": "20cf1d75bc660e8aa94dc72cae6392a33b07138cdc49692e213044ee84ccf4b8"
+  },
+  {
+    "tag": "0007_crm_project_link",
+    "sql": [
+      "ALTER TABLE \"lume_actions\" DROP CONSTRAINT \"lume_action_kind_chk\";",
+      "\nALTER TABLE \"deals\" ADD COLUMN \"project_id\" uuid;",
+      "\nALTER TABLE \"deals\" ADD CONSTRAINT \"deals_project_id_projects_id_fk\" FOREIGN KEY (\"project_id\") REFERENCES \"public\".\"projects\"(\"id\") ON DELETE set null ON UPDATE no action;",
+      "\nCREATE UNIQUE INDEX \"deal_project_uq\" ON \"deals\" USING btree (\"project_id\");",
+      "\nALTER TABLE \"lume_actions\" ADD CONSTRAINT \"lume_action_kind_chk\" CHECK (\"lume_actions\".\"kind\" in ('create_task', 'update_task', 'create_event', 'create_tasks', 'log_interaction'));"
+    ],
+    "bps": true,
+    "folderMillis": 1796177301081,
+    "hash": "67cf370c9381a6d57c7a96b1d36aeb2b07d976cec66646e94724bae17481fb48"
   }
 ];

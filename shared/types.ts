@@ -73,7 +73,7 @@ export interface Me {
   workspace: Workspace | null;
   pendingInvitations: PendingInvitation[];
   locked: boolean;
-  lume: { mode: LumeMode; model: string | null };
+  lume: { mode: LumeMode; model: string | null; sonnetModel?: string | null };
 }
 
 export interface NotificationPreferences {
@@ -154,6 +154,7 @@ export interface Deal {
   followUpOn: string | null;
   lostReason: string | null;
   closedAt: string | null;
+  projectId: string | null;
   version: number;
   createdBy: string | null;
   createdAt: string;
@@ -384,7 +385,7 @@ export interface RecordRef {
   subtitle?: string;
 }
 
-export type ActionKind = 'create_task' | 'update_task' | 'create_event' | 'create_tasks';
+export type ActionKind = 'create_task' | 'update_task' | 'create_event' | 'create_tasks' | 'log_interaction';
 export type ActionStatus = 'proposed' | 'confirmed' | 'cancelled' | 'failed';
 
 export interface ProposedTask {
@@ -428,7 +429,21 @@ export type ActionPayload =
   | { kind: 'create_task'; task: ProposedTask }
   | { kind: 'create_tasks'; projectId: string | null; tasks: ProposedTask[] }
   | { kind: 'update_task'; update: ProposedTaskUpdate }
-  | { kind: 'create_event'; event: ProposedEvent };
+  | { kind: 'create_event'; event: ProposedEvent }
+  | { kind: 'log_interaction'; log: ProposedLog };
+
+/** A call, email, text, meeting or note Lume prepared for the client's log. */
+export interface ProposedLog {
+  clientId: string;
+  clientName: string;
+  dealId: string | null;
+  dealTitle: string | null;
+  contactId: string | null;
+  contactName: string | null;
+  kind: InteractionKind;
+  summary: string;
+  followUpOn: string | null;
+}
 
 export interface ActionWarning {
   code: 'conflict' | 'duplicate' | 'past_date' | 'stale';
@@ -456,6 +471,8 @@ export interface LumeMessage {
   retrievedAt: string | null;
   actionIds: string[];
   error: { code: string; message: string; retryable: boolean } | null;
+  /** The Claude model that wrote this answer (null for demo answers and questions). */
+  model: string | null;
 }
 
 export interface LumeConversationSummary {
@@ -472,7 +489,7 @@ export interface LumeConversation {
 }
 
 export type LumeStreamEvent =
-  | { type: 'start'; conversationId: string; messageId: string; userMessageId: string; demo: boolean }
+  | { type: 'start'; conversationId: string; messageId: string; userMessageId: string; demo: boolean; model: string | null; modelLabel: string | null }
   | { type: 'status'; label: string }
   | { type: 'delta'; text: string }
   | { type: 'refs'; refs: RecordRef[] }

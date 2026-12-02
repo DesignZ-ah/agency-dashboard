@@ -120,16 +120,17 @@ export async function tasksCsv(orgId: string, actorId: string) {
 export async function dealsCsv(orgId: string, actorId: string) {
   const members = new Map((await listMembers(orgId)).map((m) => [m.id, m.name]));
   const rows = await db
-    .select({ d: schema.deals, client: schema.clients.name, contact: schema.contacts.name, email: schema.contacts.email, phone: schema.contacts.phone })
+    .select({ d: schema.deals, client: schema.clients.name, contact: schema.contacts.name, email: schema.contacts.email, phone: schema.contacts.phone, project: schema.projects.name })
     .from(schema.deals)
     .innerJoin(schema.clients, eq(schema.clients.id, schema.deals.clientId))
     .leftJoin(schema.contacts, eq(schema.contacts.id, schema.deals.contactId))
+    .leftJoin(schema.projects, eq(schema.projects.id, schema.deals.projectId))
     .where(eq(schema.deals.orgId, orgId))
     .orderBy(asc(schema.deals.createdAt));
   await logActivity(db, { orgId, actorId, verb: 'exported', entityType: 'export', summary: 'exported deals (CSV)', restricted: true });
   return toCsv(
-    ['deal', 'client', 'contact', 'email', 'phone', 'stage', 'service', 'value_usd', 'billing', 'source', 'owner', 'next_step', 'follow_up_on', 'lost_reason', 'closed_at', 'created_at'],
-    rows.map(({ d, client, contact, email, phone }) => [
+    ['deal', 'client', 'contact', 'email', 'phone', 'stage', 'service', 'value_usd', 'billing', 'source', 'owner', 'next_step', 'follow_up_on', 'lost_reason', 'closed_at', 'project', 'created_at'],
+    rows.map(({ d, client, contact, email, phone, project }) => [
       d.title,
       client,
       contact,
@@ -145,6 +146,7 @@ export async function dealsCsv(orgId: string, actorId: string) {
       d.followUpOn,
       d.lostReason,
       d.closedAt,
+      project,
       d.createdAt,
     ]),
   );

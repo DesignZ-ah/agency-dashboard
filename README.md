@@ -75,7 +75,8 @@ Set these on the **server** only:
 
 ```bash
 ANTHROPIC_API_KEY=sk-ant-...
-LUME_MODEL=claude-opus-5        # any Claude model id
+LUME_MODEL=claude-haiku-5-5            # default for chat and briefings
+LUME_SONNET_MODEL=claude-sonnet-5-5    # one message at a time, on request
 ```
 
 - **What it does:**
@@ -282,6 +283,8 @@ tests/e2e.ts          end-to-end journey
 In **Settings → Lume & data → My MCP connections**, each staff member connects their own account. A connection is saved after the server successfully lists at least one permitted tool. Ask live Lume a question such as “Search Slack for the Harbor kickoff decision.” Retrieved content is sent to Claude and the answer is saved in that staff member’s Lume conversation. Disconnect removes the saved credential. Slack app authorization can also be revoked from Slack.
 
 **Slack setup.** Create or reuse a Lumera internal Slack app. Add the redirect URL `<APP_URL>/app/settings/lume` (include the dashboard’s base path) and the user scopes `search:read.public` and `channels:history`. Configure `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET` in the CRM server environment or Supabase Edge Function secrets. After deployment, choose **Connect Slack** and approve the app with your work account. The integration uses Slack’s user OAuth flow with PKCE and refreshes rotating tokens. [Slack MCP setup](https://docs.slack.dev/ai/slack-mcp-server/)
+
+Full guide: [docs/lume-connections.md](docs/lume-connections.md).
 
 **Additional servers.** Set `LUME_MCP_SERVERS` on the server to a JSON array. Each entry has a unique ID, a display label, a trusted HTTPS Streamable HTTP endpoint, authentication mode (`bearer` or `none`), and the exact names of read-only tools to enable. The host administrator must verify each permitted tool only reads data. Bearer credentials are supplied individually in Settings. See the example in `.env.example`. Providers requiring a separate interactive OAuth flow need a provider-specific adapter or a provider-issued bearer token. Local stdio commands need a hosted MCP endpoint to work with this deployment.
 

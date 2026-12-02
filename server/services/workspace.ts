@@ -231,6 +231,12 @@ export async function removeMember(orgId: string, actor: { id: string; role: Rol
     await tx.delete(schema.taskAssignees).where(and(eq(schema.taskAssignees.userId, targetId), inArray(schema.taskAssignees.taskId, openTasks)));
     await tx.update(schema.profiles).set({ activeOrgId: null }).where(and(eq(schema.profiles.userId, targetId), eq(schema.profiles.activeOrgId, orgId)));
     await tx.delete(schema.lumeConversations).where(and(eq(schema.lumeConversations.orgId, orgId), eq(schema.lumeConversations.userId, targetId)));
+    // Saved Slack/MCP credentials go with the membership (the foreign key
+    // cascades; this makes it explicit). With no workspace left, every
+    // signed-in device is signed out at once.
+    await tx.delete(schema.mcpConnections).where(and(eq(schema.mcpConnections.orgId, orgId), eq(schema.mcpConnections.userId, targetId)));
+    const [remaining] = await tx.select({ n: count() }).from(schema.memberships).where(eq(schema.memberships.userId, targetId));
+    if (Number(remaining.n) === 0) await tx.delete(schema.session).where(eq(schema.session.userId, targetId));
     await logActivity(tx, { orgId, actorId: actor.id, verb: self ? 'left' : 'removed', entityType: 'member', entityId: targetId, summary: self ? 'left the workspace' : `removed ${u?.name ?? 'a member'} from the workspace` });
   });
   publish(orgId, { topics: ['members', 'tasks', 'activity'], actorId: actor.id });

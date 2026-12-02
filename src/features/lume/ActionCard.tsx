@@ -5,11 +5,12 @@ import { Button, Field, Notice } from '../../components/ui.tsx';
 import { MemberPicker } from '../../components/extras.tsx';
 import { Icon } from '../../lib/icons.tsx';
 import { api, ApiRequestError, errorMessage } from '../../lib/api.ts';
-import { invalidateEvents, invalidateWork, useMembers, useProjects } from '../../lib/queries.ts';
+import { invalidateCrm, invalidateEvents, invalidateWork, useMembers, useProjects } from '../../lib/queries.ts';
 import { STATUS_LABEL } from '../../lib/format.ts';
 import { formatTime12 } from '../tasks/taskUtils.ts';
 import { RecordChip } from './LumeText.tsx';
 import { formatISO } from '../../../shared/dates.ts';
+import { INTERACTION_KINDS, kindLabel } from '../../../shared/crm.ts';
 import type { ActionPayload, LumeAction, ProposedEvent, ProposedTask } from '../../../shared/types.ts';
 
 const TITLE: Record<LumeAction['kind'], string> = {
@@ -17,6 +18,7 @@ const TITLE: Record<LumeAction['kind'], string> = {
   create_tasks: 'Task list',
   update_task: 'Update task',
   create_event: 'New event',
+  log_interaction: 'Add to client log',
 };
 
 const day = (d?: string | null) => (d ? formatISO(d, { weekday: 'short', month: 'short', day: 'numeric' }) : 'No date');
@@ -41,6 +43,7 @@ export function ActionCard({ action, onChange }: { action: LumeAction; onChange:
       setEditing(false);
       invalidateWork(qc);
       invalidateEvents(qc);
+      if (action.kind === 'log_interaction') invalidateCrm(qc);
     } catch (err) {
       setError({ message: errorMessage(err), conflict: err instanceof ApiRequestError && err.code === 'conflict' });
       onChange({ ...action, status: 'failed' });
@@ -68,7 +71,7 @@ export function ActionCard({ action, onChange }: { action: LumeAction; onChange:
     <div className={`action-card is-${action.status}`} role="group" aria-label={`Proposed: ${TITLE[action.kind]}`}>
       <div className="action-head">
         <span className="action-kind">
-          <Icon name={action.kind === 'create_event' ? 'calendarAdd' : action.kind === 'update_task' ? 'edit' : 'tasks'} size={15} />
+          <Icon name={action.kind === 'create_event' ? 'calendarAdd' : action.kind === 'update_task' || action.kind === 'log_interaction' ? 'edit' : 'tasks'} size={15} />
           {TITLE[action.kind]}
         </span>
         <span className={`action-status s-${action.status}`}>{done ? 'Saved' : cancelled ? 'Cancelled' : action.status === 'failed' ? 'Not saved' : 'Needs your confirmation'}</span>
@@ -121,6 +124,16 @@ export function ActionCard({ action, onChange }: { action: LumeAction; onChange:
             </>
           )}
           {p.kind === 'create_event' && <EventSummary e={p.event} names={names} projectName={projectName} />}
+          {p.kind === 'log_interaction' && (
+            <>
+              <p className="action-title">
+                {kindLabel(p.log.kind)} with {p.log.contactName ? `${p.log.contactName}, ` : ''}
+                {p.log.clientName}
+              </p>
+              <p className="action-meta">{p.log.dealTitle ? `Deal: ${p.log.dealTitle}` : 'No deal'}{p.log.followUpOn ? ` · Next follow-up ${day(p.log.followUpOn)}` : ''}</p>
+              <p className="log-summary">{p.log.summary}</p>
+            </>
+          )}
         </div>
       )}
 
@@ -306,6 +319,34 @@ function ActionEditor({ payload, onChange }: { payload: ActionPayload; onChange:
             <input id="ae-udue" type="date" className="input" value={u.dueDate ?? ''} onChange={(e) => set({ dueDate: e.target.value || null })} />
           </Field>
         </div>
+      </div>
+    );
+  }
+  if (payload.kind === 'log_interaction') {
+    const l = payload.log;
+    const set = (patch: Partial<typeof l>) => onChange({ ...payload, log: { ...l, ...patch } });
+    return (
+      <div className="action-edit form-grid">
+        <p className="action-title">{l.clientName}</p>
+        <div className="form-row">
+          <Field label="Type" htmlFor="ae-lkind">
+            <select id="ae-lkind" className="select" value={l.kind} onChange={(e) => set({ kind: e.target.value as typeof l.kind })}>
+              {INTERACTION_KINDS.map((k) => (
+                <option key={k.value} value={k.value}>
+                  {k.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {l.dealId && (
+            <Field label="Next follow-up" htmlFor="ae-lfollow">
+              <input id="ae-lfollow" type="date" className="input" value={l.followUpOn ?? ''} onChange={(e) => set({ followUpOn: e.target.value || null })} />
+            </Field>
+          )}
+        </div>
+        <Field label="What happened" htmlFor="ae-lsummary">
+          <textarea id="ae-lsummary" className="textarea" rows={4} maxLength={4000} value={l.summary} onChange={(e) => set({ summary: e.target.value })} />
+        </Field>
       </div>
     );
   }
