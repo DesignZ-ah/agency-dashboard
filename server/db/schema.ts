@@ -195,7 +195,7 @@ export const invitations = pgTable(
     createdAt: created(),
   },
   (t) => [
-    check('invitation_role_chk', sql`${t.role} in ('admin', 'member')`),
+    check('invitation_role_chk', sql`${t.role} in ('owner', 'admin', 'member')`),
     check('invitation_email_chk', sql`${t.email} = lower(${t.email})`),
     uniqueIndex('invitation_open_uq')
       .on(t.orgId, t.email)

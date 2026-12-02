@@ -48,7 +48,7 @@ export function CheckEmailPage() {
       }
       footer={
         <p>
-          Wrong address? <Link to="/signup">Start again</Link> · <Link to="/signin">Sign in</Link>
+          <Link to="/signin">Sign in</Link>
         </p>
       }
     >

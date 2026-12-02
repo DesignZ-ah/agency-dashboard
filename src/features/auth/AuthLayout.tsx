@@ -23,7 +23,7 @@ export function AuthLayout({ title, subtitle, children, footer, eyebrow }: { tit
           <li>Profit tracked against the monthly goal</li>
           <li>Lume, an assistant that asks before it acts</li>
         </ul>
-        <p className="auth-foot">Owners join with the admin code; the team by invitation.</p>
+        <p className="auth-foot">Private workspace for invited Lumera Creative staff.</p>
       </aside>
       <main className="auth-main" id="main">
         <Link to="/" className="auth-logo auth-logo-mobile">

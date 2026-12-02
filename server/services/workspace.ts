@@ -1,33 +1,21 @@
-// Workspaces, memberships and invitations. Anyone can create an account and
-// is signed straight in, but company data needs a membership: the business
-// owners join with the private admin code, and everyone else accepts an
-// invitation sent to their email.
-import { Buffer } from 'node:buffer';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { and, asc, count, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { createHash, randomBytes } from 'node:crypto';
+import { and, asc, count, eq, gt, inArray, isNull, ne } from 'drizzle-orm';
 import { db, isUniqueViolation, schema } from '../db/client.ts';
 import { ApiError, forbidden, notFound } from '../http.ts';
 import { logActivity } from './activity.ts';
 import { notify } from './notifications.ts';
 import { publish } from '../realtime.ts';
 import { sendMail, templates } from '../mail/mailer.ts';
-import { ADMIN_SIGNUP_CODE, APP_URL } from '../env.ts';
-import { log } from '../log.ts';
+import { APP_URL, isProd } from '../env.ts';
 import type { InvitationRow, InviteLookup, PendingInvitation } from '../../shared/types.ts';
 import type { Role } from '../../shared/permissions.ts';
 
 const INVITE_DAYS = 7;
 const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
 
-// ─── Company workspace & admin code ──────────────────────────────────────
+// ─── Company workspace ──────────────────────────────────────
 
 export const COMPANY_NAME = 'Lumera Creative';
-
-/** The company's real workspace: the oldest one that isn't the demo. */
-export async function companyWorkspace() {
-  const [org] = await db.select().from(schema.organizations).where(eq(schema.organizations.isDemo, false)).orderBy(asc(schema.organizations.createdAt)).limit(1);
-  return org ?? null;
-}
 
 function slugify(name: string) {
   return (
@@ -57,103 +45,6 @@ export async function createWorkspace(userId: string, input: { name: string; tim
     }
   }
   throw new ApiError(409, 'conflict', 'Couldn’t create a unique workspace address. Try a different name.');
-}
-
-// Wrong codes are counted per address and overall, so the four digits can't be
-// guessed by trying them all: 5 per address per 15 minutes, 12 overall per hour.
-// The counts live in the database so they hold across server instances.
-const LIMITS = [
-  { key: (ip: string) => `admin-code:ip:${ip}`, max: 5, windowMs: 15 * 60_000 },
-  { key: () => 'admin-code:all', max: 12, windowMs: 60 * 60_000 },
-];
-
-async function lockedFor(ip: string): Promise<number> {
-  const now = Date.now();
-  const rows = await db
-    .select()
-    .from(schema.securityCounters)
-    .where(inArray(schema.securityCounters.key, LIMITS.map((l) => l.key(ip))));
-  let wait = 0;
-  for (const l of LIMITS) {
-    const w = rows.find((r) => r.key === l.key(ip));
-    if (w && now - w.windowStart.getTime() < l.windowMs && w.count >= l.max) wait = Math.max(wait, w.windowStart.getTime() + l.windowMs - now);
-  }
-  return wait;
-}
-
-async function recordFailure(ip: string) {
-  for (const l of LIMITS) {
-    const windowStartsAfter = new Date(Date.now() - l.windowMs);
-    // Start a new window when the old one has passed, otherwise count within it.
-    await db
-      .insert(schema.securityCounters)
-      .values({ key: l.key(ip), windowStart: new Date(), count: 1 })
-      .onConflictDoUpdate({
-        target: schema.securityCounters.key,
-        set: {
-          count: sql`case when ${schema.securityCounters.windowStart} < ${windowStartsAfter} then 1 else ${schema.securityCounters.count} + 1 end`,
-          windowStart: sql`case when ${schema.securityCounters.windowStart} < ${windowStartsAfter} then now() else ${schema.securityCounters.windowStart} end`,
-        },
-      });
-  }
-}
-
-/** Throws unless `code` is the admin code. Wrong guesses are rate limited. */
-export async function checkAdminCode(code: unknown, ip: string) {
-  const wait = await lockedFor(ip);
-  if (wait > 0) {
-    const minutes = Math.ceil(wait / 60_000);
-    throw new ApiError(429, 'admin_code_locked', `Too many wrong admin codes. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`, { retryable: true, retryAfterSeconds: Math.ceil(wait / 1000) });
-  }
-  const given = Buffer.from(String(code ?? '').trim());
-  const expected = Buffer.from(ADMIN_SIGNUP_CODE);
-  if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
-    await recordFailure(ip);
-    log.warn('admin_code.rejected', {});
-    throw new ApiError(403, 'bad_admin_code', 'That admin code isn’t right.', { fields: { adminCode: 'That admin code isn’t right.' } });
-  }
-}
-
-// One grant at a time, so two owners signing up at once can't create two workspaces.
-let queue: Promise<unknown> = Promise.resolve();
-
-/**
- * Gives a person admin access to the company workspace. The first person
- * creates it and becomes its owner; after that, people join as admins
- * (members are promoted). Call only after checkAdminCode.
- */
-export function grantAdminAccess(user: { id: string; name: string }, timezone: string): Promise<{ orgId: string; role: Role }> {
-  const run = queue.then(() => grant(user, timezone));
-  queue = run.catch(() => {});
-  return run;
-}
-
-async function grant(user: { id: string; name: string }, timezone: string): Promise<{ orgId: string; role: Role }> {
-  const company = await companyWorkspace();
-  if (!company) {
-    const org = await createWorkspace(user.id, { name: COMPANY_NAME, timezone });
-    log.info('workspace.created', { orgId: org.id });
-    return { orgId: org.id, role: 'owner' };
-  }
-  const [current] = await db.select().from(schema.memberships).where(and(eq(schema.memberships.orgId, company.id), eq(schema.memberships.userId, user.id)));
-  if (current && current.role !== 'member') {
-    await db.update(schema.profiles).set({ activeOrgId: company.id }).where(eq(schema.profiles.userId, user.id));
-    return { orgId: company.id, role: current.role as Role };
-  }
-  await db.transaction(async (tx) => {
-    if (current) await tx.update(schema.memberships).set({ role: 'admin', updatedAt: new Date() }).where(eq(schema.memberships.id, current.id));
-    else await tx.insert(schema.memberships).values({ orgId: company.id, userId: user.id, role: 'admin' });
-    await tx.update(schema.profiles).set({ activeOrgId: company.id }).where(eq(schema.profiles.userId, user.id));
-    await logActivity(tx, { orgId: company.id, actorId: user.id, verb: 'joined', entityType: 'member', entityId: user.id, summary: current ? 'became an admin with the admin code' : 'joined the workspace as an admin' });
-  });
-  publish(company.id, { topics: ['members', 'activity'], actorId: user.id });
-  const leads = await db
-    .select({ userId: schema.memberships.userId })
-    .from(schema.memberships)
-    .where(and(eq(schema.memberships.orgId, company.id), inArray(schema.memberships.role, ['owner', 'admin']), ne(schema.memberships.userId, user.id)));
-  await notify({ orgId: company.id, actorId: user.id, userIds: leads.map((l) => l.userId), kind: 'admin_joined', title: `${user.name} joined as an admin`, body: 'They signed up with the admin code.', link: '/app/settings/members', dedupeKey: `admin-joined:${user.id}` });
-  log.info('workspace.admin_joined', { orgId: company.id });
-  return { orgId: company.id, role: 'admin' };
 }
 
 // ─── Invitations ─────────────────────────────────────────────────────────
@@ -236,7 +127,7 @@ async function inviteByToken(token: string) {
     .from(schema.invitations)
     .innerJoin(schema.organizations, eq(schema.organizations.id, schema.invitations.orgId))
     .leftJoin(schema.user, eq(schema.user.id, schema.invitations.invitedBy))
-    .where(eq(schema.invitations.tokenHash, hashToken(token)));
+    .where(and(eq(schema.invitations.tokenHash, hashToken(token)), isProd ? eq(schema.organizations.isDemo, false) : undefined));
   return row ?? null;
 }
 
@@ -253,10 +144,14 @@ async function acceptInvitation(invitation: typeof schema.invitations.$inferSele
   if (invitation.email !== user.email.toLowerCase())
     throw new ApiError(403, 'wrong_account', `This invitation is for ${invitation.email}. Sign in with that email address to accept it.`);
   await db.transaction(async (tx) => {
+    const claimed = await tx.update(schema.invitations)
+      .set({ acceptedAt: new Date(), acceptedBy: user.id })
+      .where(and(eq(schema.invitations.id, invitation.id), isNull(schema.invitations.acceptedAt), isNull(schema.invitations.revokedAt), gt(schema.invitations.expiresAt, new Date())))
+      .returning({ id: schema.invitations.id });
+    if (!claimed.length) throw new ApiError(410, 'invite_closed', 'This invitation is no longer active.');
     // Opening the emailed link proves the person can read that inbox.
     if (viaLink) await tx.update(schema.user).set({ emailVerified: true, updatedAt: new Date() }).where(eq(schema.user.id, user.id));
     await tx.insert(schema.memberships).values({ orgId: invitation.orgId, userId: user.id, role: invitation.role }).onConflictDoNothing();
-    await tx.update(schema.invitations).set({ acceptedAt: new Date(), acceptedBy: user.id }).where(eq(schema.invitations.id, invitation.id));
     await tx.update(schema.profiles).set({ activeOrgId: invitation.orgId }).where(eq(schema.profiles.userId, user.id));
     await logActivity(tx, { orgId: invitation.orgId, actorId: user.id, verb: 'joined', entityType: 'member', entityId: user.id, summary: `joined the workspace as ${invitation.role}` });
   });

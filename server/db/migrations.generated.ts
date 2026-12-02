@@ -204,5 +204,15 @@ export const MIGRATIONS: EmbeddedMigration[] = [
     "bps": true,
     "folderMillis": 1796166622204,
     "hash": "64e665985b0dccae3ec3de0c6807a01c907b58be5ce4b193b5df3df44458eb69"
+  },
+  {
+    "tag": "0005_staff_invitations",
+    "sql": [
+      "ALTER TABLE \"invitations\" DROP CONSTRAINT \"invitation_role_chk\";",
+      "\nALTER TABLE \"invitations\" ADD CONSTRAINT \"invitation_role_chk\" CHECK (\"invitations\".\"role\" in ('owner', 'admin', 'member'));"
+    ],
+    "bps": true,
+    "folderMillis": 1796172785201,
+    "hash": "d71bc882e0b6ae3aca58c66c15c9011d793abec3f65540f4084e9e6f7b26f928"
   }
 ];

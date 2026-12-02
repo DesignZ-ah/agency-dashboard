@@ -1,11 +1,10 @@
-import { createBrowserRouter, RouterProvider } from 'react-router';
+import { createBrowserRouter, RouterProvider, Navigate } from 'react-router';
 import { lazy, Suspense } from 'react';
 import { ToastProvider } from './components/Toast.tsx';
 import { Gate } from './features/auth/Gate.tsx';
 import { ShellLoading } from './features/shell/ShellLoading.tsx';
 import { NotFoundPage } from './features/shell/NotFoundPage.tsx';
 import { SignInPage } from './features/auth/SignInPage.tsx';
-import { SignUpPage } from './features/auth/SignUpPage.tsx';
 import { CheckEmailPage } from './features/auth/CheckEmailPage.tsx';
 import { ForgotPasswordPage, ResetPasswordPage } from './features/auth/PasswordResetPages.tsx';
 import { InvitePage } from './features/auth/InvitePage.tsx';
@@ -29,20 +28,10 @@ const NotesPage = page(() => import('./features/notes/NotesPage.tsx'), 'NotesPag
 const ProfitPage = page(() => import('./features/profit/ProfitPage.tsx'), 'ProfitPage');
 const SettingsPage = page(() => import('./features/settings/SettingsPage.tsx'), 'SettingsPage');
 
-// The public front page carries its own motion stack (Lenis + ScrollTrigger); load it separately.
-const LandingPage = lazy(() => import('./features/landing/LandingPage.tsx'));
-
 const router = createBrowserRouter([
-  {
-    path: '/',
-    element: (
-      <Suspense fallback={<ShellLoading />}>
-        <LandingPage />
-      </Suspense>
-    ),
-  },
+  { path: '/', element: <Navigate to="/signin" replace /> },
   { path: '/signin', element: <SignInPage /> },
-  { path: '/signup', element: <SignUpPage /> },
+  { path: '/signup', element: <Navigate to="/signin" replace /> },
   { path: '/check-email', element: <CheckEmailPage /> },
   { path: '/forgot-password', element: <ForgotPasswordPage /> },
   { path: '/reset-password', element: <ResetPasswordPage /> },

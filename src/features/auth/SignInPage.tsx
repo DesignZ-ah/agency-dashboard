@@ -6,7 +6,7 @@ import { PasswordField } from './PasswordField.tsx';
 import { Button, Field, Notice } from '../../components/ui.tsx';
 import { authClient, authError, unreachable } from '../../lib/auth.ts';
 import { keys } from '../../lib/queries.ts';
-import { api } from '../../lib/api.ts';
+import { api, errorMessage } from '../../lib/api.ts';
 import type { Me } from '../../../shared/types.ts';
 
 export const safeNext = (next: string | null, fallback = '/app') => (next && next.startsWith('/') && !next.startsWith('//') ? next : fallback);
@@ -26,21 +26,30 @@ export function SignInPage() {
     setError(null);
     if (!email.trim() || !password) return setError('Enter your email and password.');
     setBusy(true);
-    const { error: err } = await authClient.signIn.email({ email: email.trim(), password }).catch(unreachable);
+    const invitation = /^\/invite\/([A-Za-z0-9_-]{43})$/.exec(next);
+    const { error: err } = await authClient.signIn.email({ email: email.trim(), password }, invitation ? { headers: { 'X-Lumera-Invitation': invitation[1] } } : undefined).catch(unreachable);
     setBusy(false);
     if (err) return setError(authError(err));
+    if (invitation) {
+      try {
+        await api.post(`/invites/${invitation[1]}/accept`);
+      } catch (err) {
+        qc.clear();
+        return setError(errorMessage(err));
+      }
+    }
     qc.clear();
     await qc.prefetchQuery({ queryKey: keys.me, queryFn: () => api.get<Me>('/me') }).catch(() => {});
-    navigate(next, { replace: true });
+    navigate(invitation ? '/app' : next, { replace: true });
   };
 
   return (
     <AuthLayout
-      title="Welcome back"
+      title="Staff sign in"
       subtitle="Sign in to the Lumera Creative workspace."
       footer={
         <p>
-          New here? <Link to={`/signup${params.get('next') ? `?next=${encodeURIComponent(params.get('next')!)}` : ''}`}>Create an account</Link>
+          New staff? Open the invitation emailed by a Lumera owner or admin.
         </p>
       }
     >

@@ -15,6 +15,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "db:generate": "drizzle-kit generate && node scripts/embed-migrations.mjs",
     "db:migrate": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning server/scripts/migrate.ts",
+    "invite:owner": "node --env-file-if-exists=.env server/scripts/invite-owner.ts",
     "seed:demo": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning server/scripts/seed-demo.ts",
     "backup": "./scripts/backup.sh",
     "test:e2e": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning tests/e2e.ts",

@@ -5,7 +5,7 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { and, asc, eq } from 'drizzle-orm';
 import { auth } from './auth.ts';
 import { db, schema } from '../db/client.ts';
-import { APP_ORIGIN } from '../env.ts';
+import { APP_ORIGIN, isProd } from '../env.ts';
 import { ApiError, forbidden } from '../http.ts';
 import { can, type Permission, type PermissionContext, type Role } from '../../shared/permissions.ts';
 
@@ -66,7 +66,7 @@ export async function resolveMembership(userId: string, preferredOrgId: string |
     .select({ org: schema.organizations, role: schema.memberships.role })
     .from(schema.memberships)
     .innerJoin(schema.organizations, eq(schema.organizations.id, schema.memberships.orgId))
-    .where(eq(schema.memberships.userId, userId))
+    .where(and(eq(schema.memberships.userId, userId), isProd ? eq(schema.organizations.isDemo, false) : undefined))
     .orderBy(asc(schema.organizations.isDemo), asc(schema.memberships.createdAt));
   if (rows.length === 0) return null;
   const chosen = rows.find((r) => r.org.id === preferredOrgId) ?? rows[0];

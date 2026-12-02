@@ -72,8 +72,6 @@ export interface Me {
   workspaces: OrgSummary[];
   workspace: Workspace | null;
   pendingInvitations: PendingInvitation[];
-  /** Not yet an owner or admin of the company workspace, so the admin code would help. */
-  adminCodeAvailable: boolean;
   locked: boolean;
   lume: { mode: LumeMode; model: string | null };
 }

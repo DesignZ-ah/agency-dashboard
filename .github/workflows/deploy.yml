@@ -4,7 +4,6 @@
 # One-time setup (see README → Deploying → GitHub Pages + Supabase):
 #   - Settings → Pages → Source: GitHub Actions
 #   - Settings → Secrets and variables → Actions → SUPABASE_ACCESS_TOKEN
-#   - Supabase → Edge Functions → Secrets → ADMIN_SIGNUP_CODE (your four digits)
 name: Deploy
 
 on:
@@ -58,10 +57,6 @@ jobs:
       - name: Configure function secrets
         run: |
           secrets=$(supabase secrets list --project-ref "$SUPABASE_PROJECT_REF")
-          if ! grep -q ADMIN_SIGNUP_CODE <<<"$secrets"; then
-            echo "::error::Set ADMIN_SIGNUP_CODE (your own four digits) in Supabase → Edge Functions → Secrets, then re-run this workflow."
-            exit 1
-          fi
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           supabase secrets set --project-ref "$SUPABASE_PROJECT_REF" \
             "APP_URL=https://${owner}.github.io/${{ github.event.repository.name }}" \

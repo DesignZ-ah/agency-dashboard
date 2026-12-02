@@ -5,7 +5,7 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { ADMIN_SIGNUP_CODE, APP_URL, DATA_DIR, PORT, ROOT, isProd, lumeConfig, mailMode, mailWarning } from './env.ts';
+import { APP_URL, DATA_DIR, PORT, ROOT, isProd, lumeConfig, mailMode, mailWarning } from './env.ts';
 import { closeDb, dbKind } from './db/client.ts';
 import { app } from './app.ts';
 import { startScheduler } from './services/reminders.ts';
@@ -31,7 +31,6 @@ const server = serve({ fetch: app.fetch, port: PORT }, () => {
       `  Lumera Creative  → http://localhost:${PORT}${isProd ? '' : `   (app: ${APP_URL})`}`,
       `  Database         → ${dbKind === 'postgres' ? 'PostgreSQL (DATABASE_URL)' : 'embedded PostgreSQL in data/pg (development)'}`,
       `  Email            → ${mailMode === 'dev' ? 'development outbox at /dev/outbox' : mailMode}`,
-      `  Admin sign-up    → ${isProd ? 'code from ADMIN_SIGNUP_CODE' : `code ${ADMIN_SIGNUP_CODE}`}`,
       `  Lume             → ${lumeConfig.mode === 'live' ? `Claude · ${lumeConfig.model} · effort ${lumeConfig.effort}` : lumeConfig.mode === 'demo' ? 'DEMO MODE (no ANTHROPIC_API_KEY) — scripted answers, labelled in the app' : 'not configured — set ANTHROPIC_API_KEY'}`,
       mailWarning ? `  ⚠ ${mailWarning}` : null,
       '',

@@ -91,9 +91,9 @@ const FLOW = [
 ];
 
 const ACCESS: { icon: IconName; title: string; body: string }[] = [
-  { icon: 'mail', title: 'Private by default', body: 'An account alone never grants access to company data. The owners join with a private admin code; everyone else by invitation.' },
+  { icon: 'mail', title: 'Private by default', body: 'Lumera owners and admins invite staff by email. Each invitation is tied to its recipient.' },
   { icon: 'shield', title: 'Roles enforced on the server', body: 'Owner, Admin and Member permissions apply to every request — including Lume’s.' },
-  { icon: 'key', title: 'Strong sign-in', body: 'Hashed passwords, rate-limited attempts, a guess-proof admin code and revocable sessions.' },
+  { icon: 'key', title: 'Strong sign-in', body: 'Hashed passwords, rate-limited attempts and revocable sessions.' },
   { icon: 'lock', title: 'Optional quick unlock', body: 'A four-digit PIN can unlock an idle session on your own device. It can’t sign anyone in.' },
   { icon: 'download', title: 'Your records, exportable', body: 'Admins can export tasks, projects and profit at any time; backups are handled by the database.' },
   { icon: 'history', title: 'A clear history', body: 'Every change is logged, and financial activity is visible only to people who handle it.' },
@@ -233,14 +233,7 @@ export default function LandingPage() {
               Open workspace <Icon name="arrowRight" size={16} />
             </Link>
           ) : (
-            <>
-              <Link to="/signin" className="btn btn-ghost btn-md l-signin">
-                Sign in
-              </Link>
-              <Link to="/signup" className="btn btn-primary btn-md">
-                Create account
-              </Link>
-            </>
+            <Link to="/signin" className="btn btn-primary btn-lg">Staff sign in</Link>
           )}
         </div>
       </header>
@@ -277,14 +270,7 @@ export default function LandingPage() {
                   Open the workspace <Icon name="arrowRight" size={17} />
                 </Link>
               ) : (
-                <>
-                  <Link to="/signup" className="btn btn-primary btn-lg">
-                    Create account
-                  </Link>
-                  <Link to="/signin" className="btn btn-secondary btn-lg">
-                    Sign in
-                  </Link>
-                </>
+                <Link to="/signin" className="btn btn-primary btn-lg">Staff sign in</Link>
               )}
             </div>
             <p className="hero-note">
@@ -431,13 +417,13 @@ export default function LandingPage() {
             <SplitHeading text="Join your" em="team." className="chapter-title" />
             <ol className="final-steps">
               <li data-reveal-row>
-                <span className="flow-n">1</span> Create an account with your name, email and a password — you’re signed in straight away.
+                <span className="flow-n">1</span> Ask a Lumera owner or admin for a staff invitation.
               </li>
               <li data-reveal-row>
-                <span className="flow-n">2</span> Business owner? Switch on Admin and enter the admin code.
+                <span className="flow-n">2</span> Open the invitation in your email.
               </li>
               <li data-reveal-row>
-                <span className="flow-n">3</span> Team member? Open the invitation an owner or admin sends to your email — then you’re in.
+                <span className="flow-n">3</span> Sign in or create your account, then accept the invitation.
               </li>
             </ol>
             <div className="hero-ctas">
@@ -446,14 +432,7 @@ export default function LandingPage() {
                   Open the workspace
                 </Link>
               ) : (
-                <>
-                  <Link to="/signup" className="btn btn-primary btn-lg">
-                    Create account
-                  </Link>
-                  <Link to="/signin" className="btn btn-secondary btn-lg">
-                    I have an account
-                  </Link>
-                </>
+                <Link to="/signin" className="btn btn-primary btn-lg">Staff sign in</Link>
               )}
             </div>
           </div>

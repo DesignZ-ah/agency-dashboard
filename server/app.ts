@@ -57,7 +57,7 @@ if (CROSS_ORIGIN) {
     cors({
       origin: APP_ORIGIN,
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowHeaders: ['Content-Type', 'Authorization', 'X-Lumera-Client'],
+      allowHeaders: ['Content-Type', 'Authorization', 'X-Lumera-Client', 'X-Lumera-Invitation'],
       exposeHeaders: ['set-auth-token', 'Content-Disposition'],
       maxAge: 7200,
     }),

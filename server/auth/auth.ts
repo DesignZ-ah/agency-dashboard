@@ -1,31 +1,29 @@
-// Authentication with Better Auth: email + password (scrypt), signed in
-// straight after sign-up, password reset, database sessions in httpOnly
-// cookies, and database-backed rate limits on every auth endpoint.
-//
-// Signing up alone grants no access to company data. The business owners
-// switch on "Admin" and enter the private admin code, which joins the company
-// workspace; everyone else accepts an invitation (see services/workspace.ts).
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { bearer } from 'better-auth/plugins';
-import { eq } from 'drizzle-orm';
-import { API_URL, APP_ORIGIN, AUTH_SECRET, COOKIE_SECURE } from '../env.ts';
+import { and, eq } from 'drizzle-orm';
+import { API_URL, APP_ORIGIN, AUTH_SECRET, COOKIE_SECURE, isProd } from '../env.ts';
 
 /** Set by server/index.ts from the socket (or trusted proxy); never taken from the client. */
 export const CLIENT_IP_HEADER = 'x-lumera-client-ip';
 import { db, schema } from '../db/client.ts';
 import { sendMail, templates } from '../mail/mailer.ts';
 import { ApiError } from '../http.ts';
-import { checkAdminCode, grantAdminAccess } from '../services/workspace.ts';
+import { acceptByToken, lookupInvite } from '../services/workspace.ts';
 import { isValidTimeZone } from '../../shared/dates.ts';
 import { passwordProblem } from '../../shared/schemas.ts';
 import { log } from '../log.ts';
 
-/** Our own errors, in the shape Better Auth sends back to the sign-up form. */
-function asAuthError(err: unknown): never {
-  if (err instanceof ApiError) throw new APIError(err.status === 429 ? 'TOO_MANY_REQUESTS' : 'FORBIDDEN', { message: err.message, code: err.code.toUpperCase() });
-  throw err;
+async function requireInvitation(token: unknown, email: string) {
+  if (typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token)) {
+    const invitation = await lookupInvite(token).catch((err: unknown) => {
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    });
+    if (invitation?.status === 'open' && invitation.email === email.trim().toLowerCase()) return;
+  }
+  throw new APIError('FORBIDDEN', { message: 'Open a current Lumera staff invitation sent to this email address.', code: 'INVITATION_REQUIRED' });
 }
 
 export const auth = betterAuth({
@@ -104,16 +102,9 @@ export const auth = betterAuth({
       if (ctx.path === '/sign-up/email') {
         candidate = String(body.password ?? '');
         email = String(body.email ?? '');
+        await requireInvitation(body.inviteToken, email);
         const name = String(body.name ?? '').trim();
         if (!name || name.length > 80) throw new APIError('BAD_REQUEST', { message: 'Enter your name (up to 80 characters).', code: 'INVALID_NAME' });
-        // Checked before the account exists, so a wrong code creates nothing.
-        if (body.admin === true) {
-          try {
-            await checkAdminCode(body.adminCode, ctx.headers?.get(CLIENT_IP_HEADER) ?? 'unknown');
-          } catch (err) {
-            asAuthError(err);
-          }
-        }
       } else if (ctx.path === '/reset-password' || ctx.path === '/change-password') {
         candidate = String(body.newPassword ?? '');
       }
@@ -122,27 +113,35 @@ export const auth = betterAuth({
         if (problem) throw new APIError('BAD_REQUEST', { message: problem, code: 'WEAK_PASSWORD' });
       }
     }),
-    // A new account is ready to use at once: the browser's time zone is saved
-    // (no separate onboarding step) and, with a valid admin code, the person
-    // joins the company workspace.
     after: createAuthMiddleware(async (ctx) => {
       if (ctx.path !== '/sign-up/email') return;
       const created = ctx.context.newSession?.user;
       if (!created) return;
       const body = (ctx.body ?? {}) as Record<string, unknown>;
       const timezone = typeof body.timezone === 'string' && isValidTimeZone(body.timezone) ? body.timezone : 'UTC';
-      await db.update(schema.profiles).set({ timezone, onboardedAt: new Date(), updatedAt: new Date() }).where(eq(schema.profiles.userId, created.id));
-      if (body.admin === true) {
-        try {
-          await grantAdminAccess({ id: created.id, name: created.name }, timezone);
-        } catch (err) {
-          // The account still exists; the admin code can be entered again after signing in.
-          log.error('auth.admin_grant_failed', { userId: created.id, err: String(err).slice(0, 200) });
-        }
+      try {
+        await acceptByToken(String(body.inviteToken), created);
+      } catch (err) {
+        if (err instanceof ApiError) throw new APIError('FORBIDDEN', { message: err.message, code: 'INVITATION_REQUIRED' });
+        throw err;
       }
+      await db.update(schema.profiles).set({ timezone, onboardedAt: new Date(), updatedAt: new Date() }).where(eq(schema.profiles.userId, created.id));
     }),
   },
   databaseHooks: {
+    session: {
+      create: {
+        before: async (session, ctx) => {
+          const [member] = await db.select({ id: schema.memberships.id }).from(schema.memberships)
+            .innerJoin(schema.organizations, eq(schema.organizations.id, schema.memberships.orgId))
+            .where(and(eq(schema.memberships.userId, session.userId), isProd ? eq(schema.organizations.isDemo, false) : undefined))
+            .limit(1);
+          if (member) return;
+          const [user] = await db.select({ email: schema.user.email }).from(schema.user).where(eq(schema.user.id, session.userId));
+          await requireInvitation(ctx?.headers?.get('x-lumera-invitation') ?? ctx?.body?.inviteToken, user.email);
+        },
+      },
+    },
     user: {
       create: {
         after: async (user) => {

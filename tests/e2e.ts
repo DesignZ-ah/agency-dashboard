@@ -5,7 +5,7 @@
 // Starts its own API on a spare port with an empty embedded PostgreSQL in a
 // temporary folder (your data is never touched), seeds a separate demo
 // workspace to prove cross-workspace isolation, then walks the full journey:
-// instant sign-up, the admin code, the business partner joining the same
+// invitation-only signup, first-owner setup, the business partner joining the same
 // workspace, invitation, projects/tasks/events, both owners seeing each
 // other's work (labelled with who added it) and shared notes, live updates,
 // profit, Lume (demo mode) with a confirmed action, persistence, permissions,
@@ -54,11 +54,11 @@ class Browser {
       else this.jar.set(k, v);
     }
   }
-  async req(method: string, p: string, body?: unknown) {
+  async req(method: string, p: string, body?: unknown, headers: Record<string, string> = {}) {
     const res = await fetch(BASE + p, {
       method,
       redirect: 'manual',
-      headers: { 'Content-Type': 'application/json', Origin: BASE, 'X-Lumera-Client': '1', Cookie: this.cookie(), 'X-Forwarded-For': this.ip },
+      headers: { 'Content-Type': 'application/json', Origin: BASE, 'X-Lumera-Client': '1', Cookie: this.cookie(), 'X-Forwarded-For': this.ip, ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     this.store(res);
@@ -165,6 +165,8 @@ async function main() {
   const seed = spawnSync(process.execPath, [...nodeArgs, 'server/scripts/seed-demo.ts'], { cwd: ROOT, env, encoding: 'utf8' });
   if (seed.status !== 0) throw new Error(`Demo seed failed:\n${seed.stderr}`);
 
+  const bootstrap = spawnSync(process.execPath, [...nodeArgs, 'server/scripts/invite-owner.ts', 'avery@lumera.test'], { cwd: ROOT, env, encoding: 'utf8' });
+  if (bootstrap.status !== 0) throw new Error(bootstrap.stderr);
   const server = spawn(process.execPath, [...nodeArgs, 'server/index.ts'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
   proc.server = server;
   let serverLog = '';
@@ -180,19 +182,19 @@ async function main() {
     if (i === 79) throw new Error(`Server did not start:\n${serverLog}`);
   }
 
-  // ── 1. Creating an account signs you straight in; the admin code gives access ──
-  section('1 · Sign-up and the admin code');
+  section('1 · Staff invitations');
   const owner = new Browser();
-  let r = await owner.post('/api/auth/sign-up/email', { name: 'Avery Stone', email: 'avery@lumera.test', password: 'short' });
+  const ownerToken = (await outbox('avery@lumera.test', 'invited')).link.split('/invite/')[1];
+  let r = await owner.post('/api/auth/sign-up/email', { name: 'Avery Stone', email: 'avery@lumera.test', inviteToken: ownerToken, password: 'short' });
   check('weak password rejected', r.status === 400, r.data);
-  r = await owner.post('/api/auth/sign-up/email', { name: 'Avery Stone', email: 'avery@lumera.test', password: 'password123' });
+  r = await owner.post('/api/auth/sign-up/email', { name: 'Avery Stone', email: 'avery@lumera.test', inviteToken: ownerToken, password: 'password123' });
   check('common password rejected', r.status === 400, r.data);
-  r = await owner.post('/api/auth/sign-up/email', { name: 'Avery Stone', email: 'avery@lumera.test', password: 'tidal-harbor-lantern-42', admin: true, adminCode: '0000' });
-  check('wrong admin code refused before any account is created', r.status === 403 && r.data.code === 'BAD_ADMIN_CODE', r.data);
+  r = await owner.post('/api/auth/sign-up/email', { name: 'Avery Stone', email: 'avery@lumera.test', password: 'tidal-harbor-lantern-42', admin: true, adminCode: ADMIN_CODE });
+  check('legacy admin code refused before any account is created', r.status === 403 && r.data.code === 'INVITATION_REQUIRED', r.data);
   r = await owner.get('/api/me');
   check('…and nobody is signed in', r.status === 401, r.status);
-  r = await owner.post('/api/auth/sign-up/email', { name: 'Avery Stone', email: 'avery@lumera.test', password: 'tidal-harbor-lantern-42', admin: true, adminCode: ADMIN_CODE, timezone: 'America/New_York' });
-  check('admin sign-up accepted', r.status === 200, r.data);
+  r = await owner.post('/api/auth/sign-up/email', { name: 'Avery Stone', email: 'avery@lumera.test', password: 'tidal-harbor-lantern-42', inviteToken: ownerToken, timezone: 'America/New_York' });
+  check('invited owner sign-up accepted', r.status === 200, r.data);
   r = await owner.get('/api/me');
   check('signed in straight away, no email step or onboarding', r.status === 200 && r.data.profile.onboarded === true && r.data.profile.timezone === 'America/New_York', r.data);
   check('first admin creates Lumera Creative as its owner', r.data.workspace?.name === 'Lumera Creative' && r.data.workspace.role === 'owner' && r.data.workspace.isDemo === false, r.data.workspace);
@@ -202,10 +204,12 @@ async function main() {
   r = await owner.post('/api/auth/sign-in/email', { email: 'avery@lumera.test', password: 'tidal-harbor-lantern-42' });
   check('signs back in with email and password', r.status === 200, r.data);
 
-  // ── 2. The business partner signs up with the same code and joins the same workspace ──
+  // ── 2. The business partner joins the same workspace by invitation ──
   section('2 · Business partner joins as admin');
   const partner = new Browser();
-  await signUp(partner, 'Jordan Reyes', 'jordan@lumera.test', 'maple-orbit-canyon-19', { admin: true, adminCode: ADMIN_CODE });
+  await owner.post('/api/invitations', { email: 'jordan@lumera.test', role: 'admin' });
+  const partnerToken = (await outbox('jordan@lumera.test', 'invited')).link.split('/invite/')[1];
+  await signUp(partner, 'Jordan Reyes', 'jordan@lumera.test', 'maple-orbit-canyon-19', { inviteToken: partnerToken });
   r = await partner.get('/api/me');
   check('partner lands in the same workspace as an admin', r.data.workspace?.id === orgId && r.data.workspace.role === 'admin', r.data.workspace);
   check('partner has admin permissions (profit, invites, exports)', ['finance.record', 'members.invite', 'data.export'].every((p) => r.data.workspace.permissions.includes(p)), r.data.workspace?.permissions);
@@ -213,18 +217,18 @@ async function main() {
   r = await owner.get('/api/members');
   check('both owners appear in the team', r.data.length === 2 && r.data.some((m: any) => m.id === partnerId && m.role === 'admin'), r.data);
   r = await owner.get('/api/notifications');
-  check('owner is told the partner joined', r.data.items.some((n: any) => n.kind === 'admin_joined' && n.title.includes('Jordan')), r.data.items);
+  check('owner is told the partner joined', r.data.items.some((n: any) => n.kind === 'invite_accepted' && n.title.includes('Jordan')), r.data.items);
 
   const stranger = new Browser();
-  await signUp(stranger, 'Sam Stranger', 'sam@elsewhere.test', 'quiet-meadow-anchor-31');
+  const signup = { name: 'Sam Stranger', email: 'sam@elsewhere.test', password: 'quiet-meadow-anchor-31' };
+  for (const inviteToken of [undefined, 'invalid', ownerToken]) {
+    r = await stranger.post('/api/auth/sign-up/email', { ...signup, inviteToken });
+    check('public, invalid or used invitation refused', r.status === 403, r.status);
+  }
   r = await stranger.get('/api/me');
-  check('sign-up without the code: signed in, but no company access', r.status === 200 && r.data.workspace === null && r.data.adminCodeAvailable === true, r.data);
-  r = await stranger.get('/api/tasks');
-  check('company data blocked without membership', r.status === 403 && r.data.error.code === 'no_workspace', r.data);
-  for (let i = 0; i < 5; i++) r = await stranger.post('/api/me/admin-access', { code: String(1000 + i) });
-  check('wrong admin codes refused', r.status === 403 && r.data.error.code === 'bad_admin_code', r.data);
-  r = await stranger.post('/api/me/admin-access', { code: ADMIN_CODE });
-  check('guessing locks the code out, even for the right code', r.status === 429 && r.data.error.code === 'admin_code_locked', r.data);
+  check('outsider has no session', r.status === 401, r.status);
+  r = await partner.post('/api/me/admin-access', { code: ADMIN_CODE });
+  check('legacy admin-access route disabled', r.status >= 400, r.status);
 
   // ── 2b. An invited team member joins through the emailed link ──
   section('2b · Invitation');
@@ -234,14 +238,15 @@ async function main() {
   const maya = new Browser();
   r = await maya.get(`/api/invites/${token}`);
   check('invitation preview shows the workspace', r.data.orgName === 'Lumera Creative' && r.data.status === 'open', r.data);
-  await signUp(maya, 'Maya Chen', 'maya@lumera.test', 'coral-summit-violet-7');
-  r = await maya.get('/api/me');
-  check('unconfirmed email does not reveal invitations', r.data.workspace === null && r.data.pendingInvitations.length === 0, r.data);
-  const inviteId = (await owner.get('/api/invitations')).data.find((i: any) => i.email === 'maya@lumera.test')?.id;
-  r = await maya.post(`/api/me/invitations/${inviteId}/accept`);
-  check('accepting without the emailed link is refused', r.status === 403 && r.data.error.code === 'use_link', r.data);
-  r = await maya.post(`/api/invites/${token}/accept`);
-  check('invitation accepted through the link', r.status === 200, r.data);
+  r = await stranger.post('/api/auth/sign-up/email', { ...signup, inviteToken: token });
+  check('invitation only works for the recipient', r.status === 403, r.status);
+  await owner.post('/api/invitations', { email: signup.email, role: 'member' });
+  const revoked = (await outbox(signup.email, 'invited')).link.split('/invite/')[1];
+  const invitation = (await owner.get('/api/invitations')).data.find((row: { email: string }) => row.email === signup.email);
+  await owner.del(`/api/invitations/${invitation.id}`);
+  const rejected = await new Browser().post('/api/auth/sign-up/email', { ...signup, inviteToken: revoked });
+  check('a cancelled invitation cannot register its recipient', rejected.status === 403, rejected.status);
+  await signUp(maya, 'Maya Chen', 'maya@lumera.test', 'coral-summit-violet-7', { inviteToken: token });
   r = await maya.get('/api/me');
   check('joined Lumera Creative as member; email now confirmed', r.data.workspace?.name === 'Lumera Creative' && r.data.workspace.role === 'member' && r.data.user.emailVerified === true, r.data);
   r = await maya.post(`/api/invites/${token}/accept`);

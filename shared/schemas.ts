@@ -52,8 +52,6 @@ export const securitySchema = z.object({ autoLockMinutes: z.number().int().min(1
 
 // ─── Workspace ───────────────────────────────────────────────────────────
 
-export const adminCodeSchema = z.string().trim().regex(/^\d{4}$/, 'The admin code is four digits.');
-export const adminAccessSchema = z.object({ code: adminCodeSchema, timezone: timezoneSchema.optional() });
 
 export const workspaceSchema = z
   .object({

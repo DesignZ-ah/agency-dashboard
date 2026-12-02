@@ -33,7 +33,7 @@ export function DevOutboxPage() {
   return (
     <AuthLayout eyebrow="Development only" title="Local inbox" subtitle="No email provider is configured, so messages are captured here instead of being sent. This page doesn’t exist in production.">
       {q.isError && <Notice tone="warning">The development inbox is turned off (an email provider is configured, or this is production).</Notice>}
-      {q.data && q.data.length === 0 && <EmptyState icon="inbox" title="No messages yet">Sign up or request a password reset and the email will appear here.</EmptyState>}
+      {q.data && q.data.length === 0 && <EmptyState icon="inbox" title="No messages yet">Send an invitation or request a password reset and the email will appear here.</EmptyState>}
       <ul className="outbox">
         {q.data?.map((m) => (
           <li key={m.id} className="outbox-item">
