@@ -13,6 +13,7 @@ import { applyTheme, readTheme, type ThemePref } from '../../lib/theme.ts';
 import { relativeTime, timeZoneOptions } from '../../lib/format.ts';
 import { resizeImage } from '../../lib/image.ts';
 import { can, useMeData } from '../shell/me.tsx';
+import { McpConnections } from './McpConnections.tsx';
 import { PasswordField } from '../auth/PasswordField.tsx';
 import { REMINDERS } from '../calendar/calUtils.ts';
 import { ROLE_LABEL, ROLE_SUMMARY, type Role } from '../../../shared/permissions.ts';
@@ -502,6 +503,9 @@ function LumeSettings() {
         <Button variant="danger" icon="trash" onClick={() => setConfirm(true)}>
           Delete my Lume conversations
         </Button>
+      </Section>
+      <Section title="My MCP connections" description="Connect your accounts so Lume can look things up when you ask. Retrieved information is sent to Claude as part of your chat.">
+        <McpConnections />
       </Section>
       {can(me, 'data.export') && <ExportSection />}
       <ConfirmDialog

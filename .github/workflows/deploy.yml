@@ -35,6 +35,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run test:e2e
       - run: npm run test:edge
+      - run: npm run test:mcp
 
   api:
     needs: check

@@ -214,5 +214,16 @@ export const MIGRATIONS: EmbeddedMigration[] = [
     "bps": true,
     "folderMillis": 1796172785201,
     "hash": "d71bc882e0b6ae3aca58c66c15c9011d793abec3f65540f4084e9e6f7b26f928"
+  },
+  {
+    "tag": "0006_mcp_connections",
+    "sql": [
+      "CREATE TABLE \"mcp_connections\" (\n\t\"org_id\" uuid NOT NULL,\n\t\"user_id\" text NOT NULL,\n\t\"provider\" text NOT NULL,\n\t\"endpoint\" text NOT NULL,\n\t\"credential\" text NOT NULL,\n\tCONSTRAINT \"mcp_connections_org_id_user_id_provider_pk\" PRIMARY KEY(\"org_id\",\"user_id\",\"provider\")\n);\n",
+      "\nALTER TABLE \"mcp_connections\" ADD CONSTRAINT \"mcp_connections_org_id_user_id_memberships_org_id_user_id_fk\" FOREIGN KEY (\"org_id\",\"user_id\") REFERENCES \"public\".\"memberships\"(\"org_id\",\"user_id\") ON DELETE cascade ON UPDATE no action;\n",
+      "\nALTER TABLE \"mcp_connections\" ENABLE ROW LEVEL SECURITY;\n"
+    ],
+    "bps": true,
+    "folderMillis": 1796174537471,
+    "hash": "20cf1d75bc660e8aa94dc72cae6392a33b07138cdc49692e213044ee84ccf4b8"
   }
 ];

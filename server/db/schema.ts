@@ -16,6 +16,7 @@ import {
   boolean,
   check,
   date,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -806,3 +807,14 @@ export const avatars = pgTable(
   },
   (t) => [check('avatar_mime_chk', sql`${t.mime} in ('image/webp', 'image/jpeg', 'image/png')`), check('avatar_size_chk', sql`char_length(${t.data}) <= 700000`)],
 );
+
+export const mcpConnections = pgTable('mcp_connections', {
+  orgId: uuid('org_id').notNull(),
+  userId: text('user_id').notNull(),
+  provider: text('provider').notNull(),
+  endpoint: text('endpoint').notNull(),
+  credential: text('credential').notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.orgId, t.userId, t.provider] }),
+  foreignKey({ columns: [t.orgId, t.userId], foreignColumns: [memberships.orgId, memberships.userId] }).onDelete('cascade'),
+]);

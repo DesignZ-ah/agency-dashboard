@@ -12,6 +12,7 @@ import { listProjects, getProject, listClients } from '../services/projects.ts';
 import { listEntries, monthSummary, history } from '../services/profit.ts';
 import { listMembers } from '../services/members.ts';
 import { listNotes } from '../services/notes.ts';
+import { connections, readConnection } from './connections.ts';
 import { listDeals, listInteractions, pipelineSummary } from '../services/crm.ts';
 import { serviceLabel, sourceLabel, stageLabel } from '../../shared/crm.ts';
 import { proposeAction } from './actions.ts';
@@ -107,6 +108,10 @@ const str = (description: string) => ({ type: 'string', description });
 const date = (description: string) => ({ type: 'string', description: `${description} (YYYY-MM-DD)` });
 
 export const TOOLS: Anthropic.Tool[] = [
+  { name: 'list_connections', description: 'List the external MCP accounts connected by this person, when they ask about external data.',
+    input_schema: { type: 'object', properties: {}, additionalProperties: false } },
+  { name: 'read_connection', description: 'Use only when the person asks to look up information in this named external service. Omit tool to discover allowed read tools and their input schemas. Then supply the tool and its arguments. Never forward unrelated workspace records or information from another service.',
+    input_schema: { type: 'object', properties: { provider: str('Connected service ID'), tool: str('Exact read tool name'), args: { type: 'object' } }, required: ['provider'], additionalProperties: false } },
   {
     name: 'list_tasks',
     description:
@@ -313,6 +318,14 @@ export async function runTool(ctx: LumeCtx, name: string, rawInput: unknown): Pr
 
 async function dispatch(ctx: LumeCtx, name: string, raw: unknown): Promise<unknown> {
   switch (name) {
+    case 'list_connections':
+      return (await connections(ctx)).filter(p => p.connected).map(({ id, label }) => ({ id, label }));
+    case 'read_connection': {
+      const input = z.object({ provider: z.string(), tool: z.string().optional(), args: z.record(z.string(), z.unknown()).optional() }).parse(raw);
+      const result = await readConnection(ctx, input.provider, input.tool, input.args);
+      if (input.tool) touched(ctx, input.provider);
+      return result;
+    }
     case 'list_tasks': {
       const i = inputs.list_tasks.parse(raw);
       touched(ctx, 'Tasks');

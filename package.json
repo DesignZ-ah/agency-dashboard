@@ -19,6 +19,7 @@
     "seed:demo": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning server/scripts/seed-demo.ts",
     "backup": "./scripts/backup.sh",
     "test:e2e": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning tests/e2e.ts",
+    "test:mcp": "node --disable-warning=ExperimentalWarning tests/mcp.ts",
     "test:edge": "node --disable-warning=ExperimentalWarning tests/edge-paths.ts",
     "icons": "node scripts/build-icons.mjs"
   },
@@ -32,6 +33,7 @@
     "@gsap/react": "^2.1.2",
     "@hono/node-server": "^2.1.1",
     "@iconify/react": "^6.0.2",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@tanstack/react-query": "^5.103.2",
     "better-auth": "^1.7.6",
     "drizzle-orm": "^0.45.3",

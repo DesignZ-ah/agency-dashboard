@@ -9,6 +9,8 @@
     "hono": "npm:hono@4.13.9",
     "hono/": "npm:/hono@4.13.9/",
     "nodemailer": "npm:nodemailer@10.0.10",
+    "@modelcontextprotocol/sdk/client/index.js": "npm:@modelcontextprotocol/sdk@1.32.2/client/index.js",
+    "@modelcontextprotocol/sdk/client/streamableHttp.js": "npm:@modelcontextprotocol/sdk@1.32.2/client/streamableHttp.js",
     "pg": "npm:pg@8.23.0",
     "zod": "npm:zod@4.6.5"
   }
