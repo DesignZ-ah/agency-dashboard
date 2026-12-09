@@ -155,6 +155,8 @@ export interface Deal {
   lostReason: string | null;
   closedAt: string | null;
   projectId: string | null;
+  /** Most recent logged call, email, text or meeting on this deal. */
+  lastContactAt: string | null;
   version: number;
   createdBy: string | null;
   createdAt: string;

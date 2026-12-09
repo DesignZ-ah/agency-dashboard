@@ -39,7 +39,7 @@ export function BriefingCard() {
   const nothing = f && f.meetings.length === 0 && f.dueToday.length === 0 && f.overdue.length === 0 && f.deadlines.length === 0;
 
   return (
-    <section className="card briefing" aria-labelledby="briefing-title" aria-busy={q.isPending || refreshing}>
+    <section className="card briefing lume-glow" aria-labelledby="briefing-title" aria-busy={q.isPending || refreshing}>
       <header className="briefing-head">
         <span className="briefing-mark">
           <LumeMark size={20} active={q.isFetching || refreshing} />

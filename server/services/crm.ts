@@ -146,9 +146,14 @@ export async function upsertPrimaryFromClientForm(tx: Tx, actor: Actor, clientId
 
 // ─── Deals ───────────────────────────────────────────────────────────────
 
-const dealSelect = { d: D, clientName: C.name, contactName: K.name };
+const dealSelect = {
+  d: D,
+  clientName: C.name,
+  contactName: K.name,
+  lastContactAt: sql<Date | null>`(select max(${I.occurredAt}) from ${I} where ${I.dealId} = ${D.id} and ${I.kind} <> 'note')`.mapWith((v) => (v ? new Date(v) : null)),
+};
 
-const toDeal = ({ d, clientName, contactName }: { d: typeof D.$inferSelect; clientName: string | null; contactName: string | null }): Deal => ({
+const toDeal = ({ d, clientName, contactName, lastContactAt }: { d: typeof D.$inferSelect; clientName: string | null; contactName: string | null; lastContactAt: Date | null }): Deal => ({
   id: d.id,
   clientId: d.clientId,
   clientName: clientName ?? '',
@@ -166,6 +171,7 @@ const toDeal = ({ d, clientName, contactName }: { d: typeof D.$inferSelect; clie
   lostReason: d.lostReason,
   closedAt: d.closedAt?.toISOString() ?? null,
   projectId: d.projectId,
+  lastContactAt: lastContactAt?.toISOString() ?? null,
   version: d.version,
   createdBy: d.createdBy,
   createdAt: d.createdAt.toISOString(),
