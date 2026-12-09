@@ -7,13 +7,14 @@ const base = process.env.VITE_BASE ?? '/';
 
 /**
  * GitHub Pages has no server-side routing: unknown paths get 404.html. Making
- * that the app itself lets deep links and refreshes (…/app/tasks) load.
+ * that the app itself lets deep links and refreshes (…/app/tasks) load, on
+ * github.io and on a custom domain alike.
  */
 const spaFallback = (): Plugin => ({
   name: 'lumera-spa-fallback',
   apply: 'build',
   closeBundle() {
-    if (base !== '/' && existsSync('dist/index.html')) copyFileSync('dist/index.html', 'dist/404.html');
+    if ((base !== '/' || process.env.GITHUB_PAGES) && existsSync('dist/index.html')) copyFileSync('dist/index.html', 'dist/404.html');
   },
 });
 
