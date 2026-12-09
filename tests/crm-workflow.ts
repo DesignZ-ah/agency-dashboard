@@ -49,6 +49,7 @@ try {
   check('call logged with a follow-up for today', r.status === 201, r.data);
   r = await sam.get('/api/deals?followUps=1');
   check('deal appears in the follow-up list', r.data.some((d: any) => d.id === deal.id && d.followUpOn === today), r.data);
+  check('the deal remembers when we last spoke', r.data.some((d: any) => d.id === deal.id && d.lastContactAt && Date.now() - Date.parse(d.lastContactAt) < 5 * 60_000), r.data);
   r = await sam.get('/api/deals/summary');
   check('dashboard counts it as a follow-up due', r.data.followUpsDue >= 1 && r.data.openCount === 1 && r.data.openOneTimeCents === 240000, r.data);
   deal = (await sam.get(`/api/deals/${deal.id}`)).data.deal ?? (await sam.get(`/api/deals/${deal.id}`)).data;

@@ -1,20 +1,21 @@
 // The sales pipeline: every deal by stage, drag to move, plus a follow-up
 // list so no lead goes quiet.
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { DndContext, KeyboardSensor, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent, type DragStartEvent } from '@dnd-kit/core';
 import { Avatar, Button, EmptyState, Menu, Notice, Segmented, Skeleton } from '../../components/ui.tsx';
 import { useMemberLookup } from '../../components/AddedBy.tsx';
 import { useToast } from '../../components/Toast.tsx';
-import { Icon } from '../../lib/icons.tsx';
+import { Icon, LumeMark } from '../../lib/icons.tsx';
+import { skipMotion } from '../../lib/motion.ts';
 import { api, errorMessage } from '../../lib/api.ts';
 import { invalidateCrm, keys, useDeals, usePipelineSummary } from '../../lib/queries.ts';
 import { useUI } from '../shell/ui.tsx';
 import { tzOf, useMeData } from '../shell/me.tsx';
-import { dealValue, followUpInfo } from './crmUi.tsx';
+import { QUIET_DAYS, daysQuiet, dealValue, followUpInfo, followUpPrompt, quietTone } from './crmUi.tsx';
 import { DEAL_STAGES, isClosedStage, serviceLabel, stageLabel } from '../../../shared/crm.ts';
-import { addDays, formatISO, todayIn } from '../../../shared/dates.ts';
+import { addDays, dateInZone, formatISO, todayIn } from '../../../shared/dates.ts';
 import { formatCents } from '../../../shared/money.ts';
 import type { Deal, DealStage } from '../../../shared/types.ts';
 
@@ -49,6 +50,7 @@ export function PipelinePage() {
 
   const deals = q.data ?? [];
   const s = summary.data;
+  const quiet = deals.filter((d) => !isClosedStage(d.stage) && daysQuiet(d, today, tz) >= QUIET_DAYS).length;
 
   return (
     <div className="page">
@@ -56,6 +58,12 @@ export function PipelinePage() {
         <div className="page-header-text">
           <p className="mono-label">Sales</p>
           <h1 className="page-title">Pipeline</h1>
+          {s && (
+            <p className="page-subtitle">
+              <span className="mono-num">{formatCents(s.openOneTimeCents)}</span> open across {s.openCount} deal{s.openCount === 1 ? '' : 's'}
+              {quiet > 0 && <span className="pipe-quiet-note"> · {quiet} going quiet</span>}
+            </p>
+          )}
         </div>
         <div className="page-actions">
           <Segmented
@@ -117,7 +125,7 @@ export function PipelinePage() {
           </EmptyState>
         </div>
       ) : view === 'board' ? (
-        <DealBoard deals={deals} today={today} />
+        <DealBoard deals={deals} today={today} tz={tz} />
       ) : (
         <FollowUps deals={deals} today={today} />
       )}
@@ -125,43 +133,61 @@ export function PipelinePage() {
   );
 }
 
-function DealBoard({ deals, today }: { deals: Deal[]; today: string }) {
+function DealBoard({ deals, today, tz }: { deals: Deal[]; today: string; tz: string }) {
   const qc = useQueryClient();
   const toast = useToast();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor));
   const cutoff = addDays(today, -CLOSED_DAYS);
+  const [dragging, setDragging] = useState<Deal | null>(null);
+  const [burst, setBurst] = useState(0);
+  const columns = DEAL_STAGES.map((s) => ({ ...s, deals: deals.filter((d) => d.stage === s.value && (!isClosedStage(s.value) || (d.closedAt ?? '').slice(0, 10) >= cutoff)) }));
+  const oneTime = (ds: Deal[]) => ds.filter((d) => d.billing === 'one_time').reduce((n, d) => n + (d.valueCents ?? 0), 0);
+  const boardTotal = Math.max(columns.filter((c) => c.value !== 'lost').reduce((n, c) => n + oneTime(c.deals), 0), 1);
 
   const move = async (deal: Deal, stage: DealStage) => {
     // Show the move straight away; the server answer (or a conflict) refreshes it.
     qc.setQueriesData<Deal[]>({ queryKey: [...keys.deals, 'list'] }, (old) => old?.map((d) => (d.id === deal.id ? { ...d, stage } : d)));
     try {
       await api.patch(`/deals/${deal.id}`, { version: deal.version, changes: { stage } });
-      toast({ tone: stage === 'won' ? 'success' : 'info', message: stage === 'won' ? `Won ${deal.title}` : `${deal.title} → ${stageLabel(stage)}` });
+      if (stage === 'won' && !skipMotion()) setBurst((n) => n + 1);
+      toast({ tone: stage === 'won' ? 'success' : 'info', message: stage === 'won' ? `Won ${deal.title}${deal.valueCents !== null ? ` · ${dealValue(deal)}` : ''}` : `${deal.title} → ${stageLabel(stage)}` });
     } catch (err) {
       toast({ tone: 'error', message: errorMessage(err) });
     } finally {
       invalidateCrm(qc);
     }
   };
+  const onDragStart = (e: DragStartEvent) => setDragging(deals.find((d) => d.id === e.active.id) ?? null);
   const onDragEnd = (e: DragEndEvent) => {
+    setDragging(null);
     const deal = deals.find((d) => d.id === e.active.id);
     const to = e.over?.id as DealStage | undefined;
     if (deal && to && to !== deal.stage) void move(deal, to);
   };
 
   return (
-    <DndContext sensors={sensors} onDragEnd={onDragEnd}>
+    <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDragging(null)}>
       <div className="board pipe-board">
-        {DEAL_STAGES.map((s) => {
-          const inStage = deals.filter((d) => d.stage === s.value && (!isClosedStage(s.value) || (d.closedAt ?? '').slice(0, 10) >= cutoff));
-          return <StageColumn key={s.value} stage={s.value} label={s.label} deals={inStage} today={today} onMove={move} />;
-        })}
+        {columns.map((c) => (
+          <StageColumn key={c.value} stage={c.value} label={c.label} deals={c.deals} today={today} tz={tz} share={c.value === 'lost' ? 0 : oneTime(c.deals) / boardTotal} onMove={move} />
+        ))}
       </div>
+      {/* No drop animation: the card is already in its new column, so flying back to the old spot would mislead. */}
+      <DragOverlay dropAnimation={null}>
+        {dragging && (
+          <div className="deal-lift">
+            <p className="deal-lift-title">{dragging.title}</p>
+            <p className="board-card-project">{dragging.clientName}</p>
+            <span className="deal-card-value mono-num">{dealValue(dragging, '—')}</span>
+          </div>
+        )}
+      </DragOverlay>
+      {burst > 0 && <Confetti key={burst} />}
     </DndContext>
   );
 }
 
-function StageColumn({ stage, label, deals, today, onMove }: { stage: DealStage; label: string; deals: Deal[]; today: string; onMove: (d: Deal, s: DealStage) => void }) {
+function StageColumn({ stage, label, deals, today, tz, share, onMove }: { stage: DealStage; label: string; deals: Deal[]; today: string; tz: string; share: number; onMove: (d: Deal, s: DealStage) => void }) {
   const { setNodeRef, isOver } = useDroppable({ id: stage });
   const ui = useUI();
   const oneTime = deals.filter((d) => d.billing === 'one_time').reduce((n, d) => n + (d.valueCents ?? 0), 0);
@@ -185,25 +211,43 @@ function StageColumn({ stage, label, deals, today, onMove }: { stage: DealStage;
           {monthly > 0 && `${formatCents(monthly)}/mo`}
         </p>
       )}
+      {stage !== 'lost' && (
+        <span className="pipe-col-bar" aria-hidden="true">
+          <span className="fx-grow-x" style={{ width: `${Math.max(share * 100, oneTime > 0 ? 2 : 0)}%` }} />
+        </span>
+      )}
       <div className="board-cards">
         {deals.map((d) => (
-          <DealCard key={d.id} deal={d} today={today} onMove={onMove} />
+          <DealCard key={d.id} deal={d} today={today} tz={tz} onMove={onMove} />
         ))}
         {deals.length === 0 && <p className="board-empty">{isClosedStage(stage) ? `None in the last ${CLOSED_DAYS} days` : 'Drop deals here'}</p>}
+        <p className="pipe-drop-hint" aria-hidden="true">
+          <Icon name="send" size={14} className="pipe-drop-icon" /> Drop to move here
+        </p>
       </div>
     </section>
   );
 }
 
-function DealCard({ deal, today, onMove }: { deal: Deal; today: string; onMove: (d: Deal, s: DealStage) => void }) {
+function DealCard({ deal, today, tz, onMove }: { deal: Deal; today: string; tz: string; onMove: (d: Deal, s: DealStage) => void }) {
   const ui = useUI();
   const lookup = useMemberLookup();
   const owner = lookup(deal.ownerId);
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: deal.id });
-  const style = transform ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` } : undefined;
-  const fu = followUpInfo(deal.followUpOn, today, isClosedStage(deal.stage));
+  // The overlay follows the pointer; the card itself stays put as a ghost.
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: deal.id });
+  const closed = isClosedStage(deal.stage);
+  const fu = followUpInfo(deal.followUpOn, today, closed);
+  const quiet = closed ? 0 : daysQuiet(deal, today, tz);
+  const tone = quietTone(quiet);
+  const wonToday = deal.stage === 'won' && deal.closedAt && dateInZone(new Date(deal.closedAt), tz) === today;
   return (
-    <article ref={setNodeRef} style={style} className={`board-card deal-card ${isDragging ? 'is-dragging' : ''}`} {...attributes} {...listeners} aria-roledescription="Draggable deal">
+    <article
+      ref={setNodeRef}
+      className={`board-card deal-card ${isDragging ? 'is-ghost' : ''} ${fu.tone === 'overdue' ? 'is-overdue' : ''} ${wonToday ? 'is-won-today' : ''}`}
+      {...attributes}
+      {...listeners}
+      aria-roledescription="Draggable deal"
+    >
       <div className="board-card-top">
         <button type="button" className="board-card-title" onClick={() => ui.openDeal(deal.id)} onPointerDown={(e) => e.stopPropagation()}>
           {deal.title}
@@ -223,6 +267,26 @@ function DealCard({ deal, today, onMove }: { deal: Deal; today: string; onMove: 
         {owner && <Avatar member={owner} size={20} />}
       </div>
       {fu.tone !== 'none' && <span className={`due due-${fu.tone === 'later' ? 'none' : fu.tone} deal-card-follow`}>{fu.text}</span>}
+      {tone !== 'fine' && (
+        <span className={`deal-quiet is-${tone}`}>
+          <span aria-hidden="true" />
+          {quiet}d quiet
+        </span>
+      )}
+      {fu.tone === 'overdue' && (
+        <span onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+          <Button size="sm" variant="ghost" className="btn-lume deal-card-lume" leading={<LumeMark size={14} />} onClick={() => ui.openLume(followUpPrompt(deal))}>
+            Draft follow-up with Lume
+          </Button>
+        </span>
+      )}
+      {wonToday && !deal.projectId && (
+        <span onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+          <Button size="sm" variant="secondary" className="deal-card-start" icon="projects" onClick={() => ui.openProjectEditor(null, { name: deal.title, clientId: deal.clientId, dealId: deal.id })}>
+            Start project
+          </Button>
+        </span>
+      )}
     </article>
   );
 }
@@ -282,6 +346,40 @@ function FollowUps({ deals, today }: { deals: Deal[]; today: string }) {
             })}
           </ul>
         </section>
+      ))}
+    </div>
+  );
+}
+
+/** A short burst of confetti when a deal is won (skipped under reduced motion). */
+function Confetti() {
+  const [on, setOn] = useState(true);
+  useEffect(() => {
+    const t = window.setTimeout(() => setOn(false), 2200);
+    return () => window.clearTimeout(t);
+  }, []);
+  const pieces = useMemo(
+    () =>
+      Array.from({ length: 36 }, (_, i) => ({
+        left: 30 + Math.random() * 40,
+        x: (Math.random() - 0.5) * 520,
+        y: 260 + Math.random() * 320,
+        r: (Math.random() - 0.5) * 900,
+        delay: Math.random() * 0.25,
+        tone: i % 5,
+        round: i % 3 === 0,
+      })),
+    [],
+  );
+  if (!on) return null;
+  return (
+    <div className="confetti" aria-hidden="true">
+      {pieces.map((p, i) => (
+        <span
+          key={i}
+          className={`confetti-bit is-${p.tone} ${p.round ? 'is-round' : ''}`}
+          style={{ left: `${p.left}%`, animationDelay: `${p.delay}s`, ['--x' as string]: `${p.x}px`, ['--y' as string]: `${p.y}px`, ['--r' as string]: `${p.r}deg` }}
+        />
       ))}
     </div>
   );

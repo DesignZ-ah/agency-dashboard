@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { Avatar, Button, EmptyState, Skeleton } from '../../components/ui.tsx';
-import { Icon } from "../../lib/icons.tsx";
+import { Icon, LumeMark } from '../../lib/icons.tsx';
 import { revealChildren } from '../../lib/motion.ts';
 import { relativeTime } from '../../lib/format.ts';
 import { useActivity, useDeals, useEvents, useMembers, useNotes, usePipelineSummary, useProjects, useTasks } from '../../lib/queries.ts';
-import { dealValue, followUpInfo } from '../crm/crmUi.tsx';
+import { QUIET_DAYS, daysQuiet, dealValue, followUpPrompt, quietTone, weightedCents } from '../crm/crmUi.tsx';
 import { formatCents } from '../../../shared/money.ts';
-import { AddedBy } from '../../components/AddedBy.tsx';
+import { AddedBy, useMemberLookup } from '../../components/AddedBy.tsx';
 import { NoteCard } from '../notes/NotesPage.tsx';
 import { useUI } from '../shell/ui.tsx';
 import { can, tzOf, useMeData } from '../shell/me.tsx';
@@ -15,8 +15,10 @@ import { BriefingCard } from '../lume/BriefingCard.tsx';
 import { GoalCard } from '../profit/GoalCard.tsx';
 import { TaskRow } from '../tasks/TaskRow.tsx';
 import { ProjectCard } from '../projects/ProjectsPage.tsx';
-import { addDays, dateInZone, formatISO, formatInstant, greetingFor, hourIn, todayIn } from '../../../shared/dates.ts';
-import { formatTime12 } from '../tasks/taskUtils.ts';
+import { addDays, addMonths, dateInZone, diffDays, formatISO, formatInstant, formatMonth, greetingFor, hourIn, monthKey, todayIn } from '../../../shared/dates.ts';
+import { formatTime12, useTaskActions } from '../tasks/taskUtils.ts';
+import { OPEN_STAGES, isClosedStage, stageLabel } from '../../../shared/crm.ts';
+import type { Deal, EventOccurrence, PipelineSummary, Task } from '../../../shared/types.ts';
 
 export function DashboardPage() {
   const me = useMeData();
@@ -24,25 +26,33 @@ export function DashboardPage() {
   const tz = tzOf(me);
   const today = todayIn(tz);
   const scope = useRef<HTMLDivElement>(null);
+  const deals = useDeals({});
+  const summary = usePipelineSummary().data;
+  const events = useEvents({ from: today, to: today, tz, scope: 'mine' });
 
   useEffect(() => {
-    document.title = `Dashboard · ${me.workspace!.name}`;
+    document.title = `Today · ${me.workspace!.name}`;
     revealChildren(scope.current, { stagger: 0.05 });
   }, [me.workspace]);
 
+  const due = (deals.data ?? []).filter((d) => !isClosedStage(d.stage) && d.followUpOn && d.followUpOn <= today);
+  const nowHm = formatInstant(new Date(), tz, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const next = (events.data ?? []).filter((o) => !o.allDay && o.startsAt && formatInstant(o.startsAt, tz, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) >= nowHm)[0];
+
   return (
-    <div className="page dashboard" ref={scope}>
+    <div className="page dashboard today-page" ref={scope}>
       <header className="hello" data-reveal>
         <div>
           <p className="mono-label">{formatISO(today, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</p>
           <h1 className="hello-title">
-            {greetingFor(hourIn(tz))}, <em>{me.user.name.split(' ')[0]}.</em>
+            {greetingFor(hourIn(tz))}, <em className="fx-shine">{me.user.name.split(' ')[0]}.</em>
           </h1>
+          <p className="hello-sub">
+            {due.length > 0 ? `${due.length} ${due.length === 1 ? 'deal is' : 'deals are'} waiting on a follow-up` : 'No follow-ups waiting'}
+            {next ? ` and ${next.title} starts at ${formatInstant(next.startsAt!, tz, { hour: 'numeric', minute: '2-digit' })}.` : '.'}
+          </p>
         </div>
         <div className="quick-actions" role="group" aria-label="Quick actions">
-          <Button variant="secondary" size="sm" icon="pipeline" onClick={() => ui.openDealEditor()}>
-            Deal
-          </Button>
           <Button variant="secondary" size="sm" icon="tasks" onClick={() => ui.openNewTask({ assigneeIds: [me.user.id], dueDate: today })}>
             Task
           </Button>
@@ -60,25 +70,45 @@ export function DashboardPage() {
               Profit
             </Button>
           )}
+          <Button variant="accent" size="sm" icon="plus" onClick={() => ui.openDealEditor()}>
+            New deal
+          </Button>
         </div>
       </header>
+
+      <div data-reveal>
+        <MoneyStrip deals={deals.data} summary={summary} today={today} tz={tz} />
+      </div>
 
       <div className="dash-grid">
         <div className="dash-main">
           <div data-reveal>
+            <TodayList due={due} today={today} />
+          </div>
+        </div>
+        <div className="dash-side">
+          <div data-reveal>
             <BriefingCard />
           </div>
           <div data-reveal>
-            <TodayAgenda />
+            <GoingQuiet deals={deals.data} today={today} tz={tz} />
           </div>
           <div data-reveal>
-            <TeamNotes />
+            <Upcoming />
           </div>
+        </div>
+      </div>
+
+      <div className="dash-more">
+        <div className="dash-main">
           <div data-reveal>
             <MyPriorities />
           </div>
           <div data-reveal>
             <ActiveProjects />
+          </div>
+          <div data-reveal>
+            <TeamNotes />
           </div>
         </div>
         <div className="dash-side">
@@ -87,12 +117,6 @@ export function DashboardPage() {
               <GoalCard compact />
             </div>
           )}
-          <div data-reveal>
-            <SalesCard />
-          </div>
-          <div data-reveal>
-            <Upcoming />
-          </div>
           <div data-reveal>
             <TeamLoad />
           </div>
@@ -105,66 +129,280 @@ export function DashboardPage() {
   );
 }
 
-function TodayAgenda() {
+/** Four numbers that say how the month is going, each with a small picture of it. */
+function MoneyStrip({ deals, summary, today, tz }: { deals: Deal[] | undefined; summary: PipelineSummary | undefined; today: string; tz: string }) {
+  const all = deals ?? [];
+  const open = all.filter((d) => !isClosedStage(d.stage));
+  const weighted = weightedCents(open);
+  const openTotal = open.reduce((n, d) => n + (d.billing === 'one_time' ? (d.valueCents ?? 0) : 0), 0);
+  const byStage = OPEN_STAGES.map((st) => ({ st, cents: open.filter((d) => d.stage === st && d.billing === 'one_time').reduce((n, d) => n + (d.valueCents ?? 0), 0) })).filter((x) => x.cents > 0);
+
+  // Win rate over deals closed in the last 90 days.
+  const since = addDays(today, -90);
+  const closed = all.filter((d) => isClosedStage(d.stage) && d.closedAt && dateInZone(new Date(d.closedAt), tz) >= since);
+  const won = closed.filter((d) => d.stage === 'won').length;
+  const rate = closed.length ? Math.round((won / closed.length) * 100) : null;
+
+  // Monthly recurring: every won monthly plan, built up month by month.
+  const plans = all.filter((d) => d.stage === 'won' && d.billing === 'monthly' && d.closedAt);
+  const mrr = plans.reduce((n, d) => n + (d.valueCents ?? 0), 0);
+  const thisMonth = monthKey(today);
+  const months = Array.from({ length: 8 }, (_, i) => addMonths(thisMonth, i - 7));
+  const mrrBy = months.map((m) => plans.filter((d) => monthKey(dateInZone(new Date(d.closedAt!), tz)) <= m).reduce((n, d) => n + (d.valueCents ?? 0), 0));
+  const mrrMax = Math.max(...mrrBy, 1);
+
+  const due = open.filter((d) => d.followUpOn && d.followUpOn <= today).sort((a, b) => a.followUpOn!.localeCompare(b.followUpOn!));
+  const overdue = due.filter((d) => d.followUpOn! < today).length;
+
+  return (
+    <section className="money-strip" aria-label="How the month is going">
+      <Link to="/app/pipeline" className="money-tile glass">
+        <span className="money-label">Open pipeline</span>
+        <strong className="money-num">{summary ? formatCents(summary.openOneTimeCents) : '—'}</strong>
+        <span className="money-sub">
+          {summary ? `${summary.openCount} deal${summary.openCount === 1 ? '' : 's'}` : ' '}
+          {weighted > 0 && <> · <span title="Each open deal counted by its stage: new 10%, contacted 20%, audit 40%, proposal 60%">{formatCents(weighted)} weighted</span></>}
+        </span>
+        <span className="money-stack" aria-hidden="true">
+          {byStage.map((x) => (
+            <span key={x.st} className={`fx-grow-x st-${x.st}`} style={{ width: `${(x.cents / Math.max(openTotal, 1)) * 100}%` }} />
+          ))}
+        </span>
+      </Link>
+      <div className="money-tile glass is-won">
+        <span className="money-copy">
+          <span className="money-label">Won this month</span>
+          <strong className="money-num">{summary ? formatCents(summary.wonThisMonthOneTimeCents) : '—'}</strong>
+          <span className="money-sub">
+            {summary ? `${summary.wonThisMonthCount} deal${summary.wonThisMonthCount === 1 ? '' : 's'}` : ' '}
+            {summary?.wonThisMonthMonthlyCents ? ` · + ${formatCents(summary.wonThisMonthMonthlyCents)}/mo` : ''}
+          </span>
+        </span>
+        <svg className="money-ring" viewBox="0 0 52 52" role="img" aria-label={rate === null ? 'No deals closed in the last 90 days' : `Win rate ${rate}% over the last 90 days`}>
+          <circle cx="26" cy="26" r="22" pathLength={1} className="ring-track" />
+          {rate !== null && <circle cx="26" cy="26" r="22" pathLength={1} className="ring-fill fx-ring" style={{ strokeDasharray: `${rate / 100} 1` }} />}
+          <text x="26" y="25" textAnchor="middle">{rate === null ? '—' : `${rate}%`}</text>
+          <text x="26" y="35" textAnchor="middle" className="ring-cap">win rate</text>
+        </svg>
+      </div>
+      <div className="money-tile glass">
+        <span className="money-label">Monthly recurring</span>
+        <strong className="money-num">{formatCents(mrr)}</strong>
+        <span className="money-sub">
+          {plans.length} won monthly plan{plans.length === 1 ? '' : 's'}
+        </span>
+        <span className="money-bars" aria-hidden="true">
+          {mrrBy.map((v, i) => (
+            <span key={months[i]} className={i === mrrBy.length - 1 ? 'is-now' : ''} style={{ height: `${Math.max((v / mrrMax) * 100, 6)}%`, animationDelay: `${0.3 + i * 0.05}s` }} title={`${formatMonth(months[i])}: ${formatCents(v)}`} />
+          ))}
+        </span>
+      </div>
+      <Link to="/app/pipeline?view=followups" className={`money-tile ${due.length ? 'is-due' : 'glass'}`}>
+        <span className="money-label">
+          {due.length > 0 && <span className="due-dot fx-pulse" aria-hidden="true" />}Follow-ups due
+        </span>
+        <strong className="money-num">{summary ? summary.followUpsDue : '—'}</strong>
+        <span className="money-sub">{due.length === 0 ? 'All caught up' : overdue ? `${overdue} overdue` : 'All due today'}</span>
+        {due.length > 0 && (
+          <span className="money-pips" aria-hidden="true">
+            {due.slice(0, 8).map((d) => (
+              <span key={d.id} className={d.followUpOn! < today ? 'is-late' : ''} />
+            ))}
+          </span>
+        )}
+      </Link>
+    </section>
+  );
+}
+
+type Row =
+  | { key: string; at: string; kind: 'deal'; d: Deal }
+  | { key: string; at: string; kind: 'event'; o: EventOccurrence }
+  | { key: string; at: string; kind: 'task'; t: Task };
+
+/** Everything that needs you today, in time order, with a live "now" line. */
+function TodayList({ due, today }: { due: Deal[]; today: string }) {
   const me = useMeData();
   const ui = useUI();
   const tz = tzOf(me);
-  const today = todayIn(tz);
+  const { setStatus } = useTaskActions();
   const events = useEvents({ from: today, to: today, tz, scope: 'mine' });
   const tasks = useTasks({ view: 'mine', from: today, to: today, status: 'todo,in_progress,review,done' });
-  const now = Date.now();
-  const items = useMemo(() => {
-    const evs = (events.data ?? []).map((o) => ({ key: o.key, at: o.allDay ? '00:00' : formatInstant(o.startsAt!, tz, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }), kind: 'event' as const, o }));
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const hm = (iso: string) => formatInstant(iso, tz, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const nowHm = formatInstant(now, tz, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+  const rows = useMemo<Row[]>(() => {
+    // Follow-ups have no time of day: they lead the list, oldest first.
+    const fus = [...due].sort((a, b) => a.followUpOn!.localeCompare(b.followUpOn!)).map((d) => ({ key: `d-${d.id}`, at: '', kind: 'deal' as const, d }));
+    const evs = (events.data ?? []).map((o) => ({ key: o.key, at: o.allDay ? '00:00' : hm(o.startsAt!), kind: 'event' as const, o }));
     const tks = (tasks.data?.items ?? []).map((t) => ({ key: t.id, at: t.dueTime ?? '23:59', kind: 'task' as const, t }));
-    return [...evs, ...tks].sort((a, b) => a.at.localeCompare(b.at));
-  }, [events.data, tasks.data, tz]);
+    return [...fus, ...[...evs, ...tks].sort((a, b) => a.at.localeCompare(b.at))];
+  }, [due, events.data, tasks.data, tz]);
+  const nowAt = rows.findIndex((r) => r.at !== '' && r.at !== '00:00' && r.at > nowHm);
+  const nowIndex = rows.some((r) => r.at !== '') ? (nowAt === -1 ? rows.length : nowAt) : -1;
+  const loading = events.isPending || tasks.isPending;
+
+  const nowLine = (
+    <li key="now" className="today-now" aria-label={`Now, ${formatInstant(now, tz, { hour: 'numeric', minute: '2-digit' })}`}>
+      <span className="today-time">{formatInstant(now, tz, { hour: 'numeric', minute: '2-digit' })}</span>
+      <span className="today-now-dot" aria-hidden="true" />
+      <span className="today-now-line" aria-hidden="true">
+        <span />
+      </span>
+    </li>
+  );
+
   return (
-    <section className="card" aria-labelledby="agenda-title">
+    <section className="card today-card" aria-labelledby="today-title">
       <div className="card-header">
-        <h2 className="card-title" id="agenda-title">
-          <Icon name="agenda" size={18} /> Today’s agenda
+        <h2 className="today-heading" id="today-title">
+          Today
         </h2>
-        <Link to="/app/calendar?view=day" className="btn btn-ghost btn-sm">
-          Open day
-        </Link>
+        <span className="muted-sm">{loading ? ' ' : `${rows.length} item${rows.length === 1 ? '' : 's'} · in time order`}</span>
+      </div>
+      {loading && (
+        <div className="card-body">
+          <Skeleton h={48} />
+        </div>
+      )}
+      {!loading && rows.length === 0 && (
+        <div className="card-body">
+          <EmptyState icon="calendar" title="A clear day" action={<Button size="sm" variant="secondary" icon="calendarAdd" onClick={() => ui.openNewEvent({ date: today })}>Schedule something</Button>}>
+            No follow-ups, meetings or tasks for you today.
+          </EmptyState>
+        </div>
+      )}
+      {!loading && rows.length > 0 && (
+        <ol className="today-list">
+          {rows.flatMap((r, i) => {
+            const items = i === nowIndex ? [nowLine] : [];
+            if (r.kind === 'deal') {
+              const late = r.d.followUpOn! < today;
+              items.push(
+                <li key={r.key} className={`today-row ${late ? 'is-late' : ''}`}>
+                  <span className="today-time">{late ? formatISO(r.d.followUpOn!, diffDays(today, r.d.followUpOn!) < 7 ? { weekday: 'short' } : { month: 'short', day: 'numeric' }) : 'Today'}</span>
+                  <span className={`today-dot ${late ? 'is-late fx-pulse' : 'is-follow'}`} aria-hidden="true" />
+                  <span className={`today-chip ${late ? 'is-late' : 'is-follow'}`}>{late ? 'Overdue' : 'Follow-up'}</span>
+                  <button type="button" className="today-main" onClick={() => ui.openDeal(r.d.id)}>
+                    <span className="today-title">Follow up with {r.d.contactName ?? r.d.clientName}</span>
+                    <span className="today-sub">
+                      {r.d.clientName} · {r.d.title} · {stageLabel(r.d.stage)}
+                      {r.d.valueCents !== null && ` · ${dealValue(r.d)}`}
+                    </span>
+                  </button>
+                  <Button size="sm" variant="ghost" className="btn-lume" leading={<LumeMark size={14} />} onClick={() => ui.openLume(followUpPrompt(r.d))}>
+                    Draft with Lume
+                  </Button>
+                </li>,
+              );
+            } else if (r.kind === 'event') {
+              const o = r.o;
+              const past = !o.allDay && new Date(o.endsAt!).getTime() < now.getTime();
+              const mins = !o.allDay ? Math.round((new Date(o.startsAt!).getTime() - now.getTime()) / 60_000) : null;
+              items.push(
+                <li key={r.key} className={`today-row ${past ? 'is-past' : ''}`}>
+                  <span className="today-time">{o.allDay ? 'All day' : formatInstant(o.startsAt!, tz, { hour: 'numeric', minute: '2-digit' })}</span>
+                  <span className="today-dot is-event" aria-hidden="true" />
+                  <span className="today-chip is-event">Meeting</span>
+                  <button type="button" className="today-main" onClick={() => ui.showEvent(o)}>
+                    <span className="today-title">{o.title}</span>
+                    <span className="today-sub">
+                      {o.allDay ? 'All day' : `until ${formatInstant(o.endsAt!, tz, { hour: 'numeric', minute: '2-digit' })}`}
+                      {o.location ? ` · ${o.location}` : ''}
+                      {mins !== null && mins > 0 && mins <= 90 && <span className="today-soon"> · in {mins} min</span>}
+                    </span>
+                  </button>
+                  <Button size="sm" variant="secondary" onClick={() => ui.showEvent(o)}>
+                    Open
+                  </Button>
+                </li>,
+              );
+            } else {
+              const t = r.t;
+              const done = t.status === 'done';
+              items.push(
+                <li key={r.key} className={`today-row ${done ? 'is-past' : ''}`}>
+                  <span className="today-time">{t.dueTime ? formatTime12(t.dueTime) : 'Due'}</span>
+                  <span className="today-dot is-task" aria-hidden="true" />
+                  <span className="today-chip is-task">Task</span>
+                  <button type="button" className="today-main" onClick={() => ui.openTask(t.id)}>
+                    <span className="today-title">{t.title}</span>
+                    <span className="today-sub">
+                      {t.projectName ?? 'Task'}
+                      <AddedBy userId={t.createdBy} showVerb />
+                    </span>
+                  </button>
+                  <Button size="sm" variant={done ? 'ghost' : 'secondary'} icon={done ? 'checkFilled' : 'check'} onClick={() => setStatus(t, done ? 'todo' : 'done')} aria-label={done ? `Reopen ${t.title}` : `Mark ${t.title} done`}>
+                    {done ? 'Done' : 'Mark done'}
+                  </Button>
+                </li>,
+              );
+            }
+            return items;
+          })}
+          {nowIndex === rows.length && nowLine}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+/** Open deals nobody has called, emailed, texted or met in a week or more. */
+function GoingQuiet({ deals, today, tz }: { deals: Deal[] | undefined; today: string; tz: string }) {
+  const ui = useUI();
+  const lookup = useMemberLookup();
+  const quiet = (deals ?? [])
+    .filter((d) => !isClosedStage(d.stage))
+    .map((d) => ({ d, days: daysQuiet(d, today, tz) }))
+    .filter((x) => x.days >= QUIET_DAYS)
+    .sort((a, b) => b.days - a.days);
+  return (
+    <section className="card" aria-labelledby="quiet-title">
+      <div className="card-header">
+        <h2 className="card-title" id="quiet-title">
+          <Icon name="history" size={18} /> Going quiet
+        </h2>
+        <span className="muted-sm">no contact {QUIET_DAYS}+ days</span>
       </div>
       <div className="card-body">
-        {(events.isPending || tasks.isPending) && <Skeleton h={48} />}
-        {!events.isPending && !tasks.isPending && items.length === 0 && (
-          <EmptyState icon="calendar" title="A clear day" action={<Button size="sm" variant="secondary" icon="calendarAdd" onClick={() => ui.openNewEvent({ date: today })}>Schedule something</Button>}>
-            No meetings or tasks due for you today.
-          </EmptyState>
+        {!deals && <Skeleton h={60} />}
+        {deals && quiet.length === 0 && <p className="muted-sm">Every open deal has been in touch this week.</p>}
+        <ul className="quiet-list">
+          {quiet.slice(0, 5).map(({ d, days }) => {
+            const owner = lookup(d.ownerId);
+            const tone = quietTone(days);
+            return (
+              <li key={d.id}>
+                <button type="button" className="quiet-item" onClick={() => ui.openDeal(d.id)}>
+                  <span className="quiet-main">
+                    <span className="quiet-name">{d.clientName}</span>
+                    <span className="muted-sm">
+                      {stageLabel(d.stage)}
+                      {owner ? ` · ${owner.name.split(' ')[0]}` : ''}
+                    </span>
+                  </span>
+                  <span className="quiet-side">
+                    <span className="mono-num">{dealValue(d, '')}</span>
+                    <span className={`quiet-days is-${tone}`}>{days} days</span>
+                  </span>
+                  <span className="quiet-heat" aria-hidden="true">
+                    <span className={`fx-grow-x is-${tone}`} style={{ width: `${Math.min(days / 14, 1) * 100}%` }} />
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        {quiet.length > 5 && (
+          <Link to="/app/pipeline" className="muted-sm">
+            +{quiet.length - 5} more on the pipeline
+          </Link>
         )}
-        <ol className="timeline">
-          {items.map((it) =>
-            it.kind === 'event' ? (
-              <li key={it.key} className={`timeline-item is-event ${!it.o.allDay && new Date(it.o.endsAt!).getTime() < now ? 'is-past' : ''}`}>
-                <span className="timeline-time">{it.o.allDay ? 'All day' : formatInstant(it.o.startsAt!, tz, { hour: 'numeric', minute: '2-digit' })}</span>
-                <button type="button" className="timeline-body" onClick={() => ui.showEvent(it.o)}>
-                  <span className="timeline-title">{it.o.title}</span>
-                  <span className="muted-sm timeline-sub">
-                    {it.o.allDay ? 'All day' : `until ${formatInstant(it.o.endsAt!, tz, { hour: 'numeric', minute: '2-digit' })}`}
-                    {it.o.location ? ` · ${it.o.location}` : ''}
-                    <AddedBy userId={it.o.createdBy} showVerb />
-                  </span>
-                </button>
-              </li>
-            ) : (
-              <li key={it.key} className={`timeline-item is-task ${it.t.status === 'done' ? 'is-past' : ''}`}>
-                <span className="timeline-time">{it.t.dueTime ? formatTime12(it.t.dueTime) : 'Due'}</span>
-                <button type="button" className="timeline-body" onClick={() => ui.openTask(it.t.id)}>
-                  <span className="timeline-title">
-                    {it.t.status === 'done' && <Icon name="checkFilled" size={14} />} {it.t.title}
-                  </span>
-                  <span className="muted-sm timeline-sub">
-                    Task{it.t.projectName ? ` · ${it.t.projectName}` : ''}
-                    <AddedBy userId={it.t.createdBy} showVerb />
-                  </span>
-                </button>
-              </li>
-            ),
-          )}
-        </ol>
       </div>
     </section>
   );
@@ -230,69 +468,6 @@ function MyPriorities() {
         {q.data?.items.map((t) => (
           <TaskRow key={t.id} task={t} today={today} compact />
         ))}
-      </div>
-    </section>
-  );
-}
-
-function SalesCard() {
-  const me = useMeData();
-  const ui = useUI();
-  const today = todayIn(tzOf(me));
-  const summary = usePipelineSummary().data;
-  const due = useDeals({ followUps: 1 });
-  return (
-    <section className="card" aria-labelledby="sales-title">
-      <div className="card-header">
-        <h2 className="card-title" id="sales-title">
-          <Icon name="pipeline" size={18} /> Sales
-        </h2>
-        <Link to="/app/pipeline" className="btn btn-ghost btn-sm">
-          Pipeline
-        </Link>
-      </div>
-      <div className="card-body stack">
-        {summary && (
-          <dl className="goal-stats">
-            <div>
-              <dt>Open</dt>
-              <dd className="mono-num">{formatCents(summary.openOneTimeCents)}</dd>
-            </div>
-            <div>
-              <dt>Monthly</dt>
-              <dd className="mono-num">{formatCents(summary.openMonthlyCents)}</dd>
-            </div>
-            <div>
-              <dt>Won this month</dt>
-              <dd className="mono-num">{summary.wonThisMonthCount}</dd>
-            </div>
-          </dl>
-        )}
-        {due.isPending && <Skeleton h={40} />}
-        {due.data?.length === 0 && <p className="muted-sm">No follow-ups due. Nice.</p>}
-        {due.data && due.data.length > 0 && (
-          <ul className="mini-list">
-            {due.data.slice(0, 5).map((d) => {
-              const fu = followUpInfo(d.followUpOn, today, false);
-              return (
-                <li key={d.id}>
-                  <button type="button" className="mini-item mini-3" onClick={() => ui.openDeal(d.id)}>
-                    <span className={`mini-date due-${fu.tone}`}>{fu.tone === 'today' ? 'Today' : 'Late'}</span>
-                    <span className="mini-title">
-                      {d.title} · {d.clientName}
-                    </span>
-                    <span className="muted-sm mono-num">{dealValue(d, '')}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        {due.data && due.data.length > 5 && (
-          <Link to="/app/pipeline?view=followups" className="muted-sm">
-            +{due.data.length - 5} more follow-ups
-          </Link>
-        )}
       </div>
     </section>
   );

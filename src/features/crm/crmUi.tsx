@@ -1,6 +1,6 @@
 // Small pieces shared by the pipeline, deal panel and client pages.
 import { formatCents } from '../../../shared/money.ts';
-import { diffDays, formatISO } from '../../../shared/dates.ts';
+import { dateInZone, diffDays, formatISO } from '../../../shared/dates.ts';
 import { stageLabel } from '../../../shared/crm.ts';
 import type { Deal, DealStage } from '../../../shared/types.ts';
 
@@ -23,4 +23,36 @@ export function followUpInfo(followUpOn: string | null, today: string, closed: b
 
 export function StagePill({ stage }: { stage: DealStage }) {
   return <span className={`stage-pill st-${stage}`}>{stageLabel(stage)}</span>;
+}
+
+/**
+ * Days since anyone logged a call, email, text or meeting on the deal (or
+ * since it was created, if nothing has been logged yet).
+ */
+export function daysQuiet(d: Pick<Deal, 'lastContactAt' | 'createdAt'>, today: string, tz: string): number {
+  const last = d.lastContactAt ?? d.createdAt;
+  return Math.max(0, diffDays(today, dateInZone(new Date(last), tz)));
+}
+
+/** Quiet for this many days or more counts as going quiet. */
+export const QUIET_DAYS = 7;
+
+/** How quiet a deal is, for colour: fine, cooling (amber) or cold (red). */
+export const quietTone = (days: number): 'fine' | 'cooling' | 'cold' => (days >= 9 ? 'cold' : days >= QUIET_DAYS ? 'cooling' : 'fine');
+
+/**
+ * Rough chance an open deal closes, by stage. Used only for the "weighted"
+ * figure, which is labelled as an estimate wherever it shows.
+ */
+export const STAGE_WEIGHT: Partial<Record<DealStage, number>> = { new: 0.1, contacted: 0.2, audit: 0.4, proposal: 0.6 };
+
+/** One-time value of open deals, weighted by stage. */
+export function weightedCents(deals: Pick<Deal, 'stage' | 'billing' | 'valueCents'>[]): number {
+  return Math.round(deals.reduce((n, d) => n + (d.billing === 'one_time' ? (d.valueCents ?? 0) * (STAGE_WEIGHT[d.stage] ?? 0) : 0), 0));
+}
+
+/** What "Draft with Lume" asks for on a deal that needs a follow-up. */
+export function followUpPrompt(d: Pick<Deal, 'title' | 'clientName' | 'contactName' | 'stage' | 'nextStep'>): string {
+  const who = d.contactName ? `${d.contactName} at ${d.clientName}` : d.clientName;
+  return `Draft a short, friendly follow-up email to ${who} about the "${d.title}" deal (stage: ${stageLabel(d.stage)}).${d.nextStep ? ` Our planned next step: ${d.nextStep}.` : ''} Look up the deal's history first, keep it under 120 words, and don't send anything.`;
 }

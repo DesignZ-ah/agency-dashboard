@@ -25,6 +25,7 @@ import { DealPanel } from '../crm/DealPanel.tsx';
 import { ProfitEditor } from '../profit/ProfitEditor.tsx';
 import { NoteEditor } from '../notes/NoteEditor.tsx';
 import { LumePanel } from '../lume/LumePanel.tsx';
+import { CommandPalette } from './CommandPalette.tsx';
 
 interface NavItem {
   to: string;
@@ -33,18 +34,23 @@ interface NavItem {
   active: IconName;
   end?: boolean;
   show?: (me: Me) => boolean;
+  /** Sidebar section heading shown above the first item of each group. */
+  group?: 'Sell' | 'Deliver' | 'Studio';
 }
 
+// Sidebar order: what you sell, what you deliver, how the studio runs.
 const NAV: NavItem[] = [
-  { to: '/app', label: 'Dashboard', icon: 'home', active: 'homeActive', end: true },
-  { to: '/app/pipeline', label: 'Pipeline', icon: 'pipeline', active: 'pipelineActive' },
-  { to: '/app/calendar', label: 'Calendar', icon: 'calendar', active: 'calendarActive' },
-  { to: '/app/tasks', label: 'Tasks', icon: 'tasks', active: 'tasksActive' },
-  { to: '/app/notes', label: 'Notes', icon: 'notes', active: 'notesActive' },
-  { to: '/app/projects', label: 'Projects', icon: 'projects', active: 'projectsActive' },
-  { to: '/app/clients', label: 'Clients', icon: 'clients', active: 'clientsActive' },
-  { to: '/app/profit', label: 'Profit', icon: 'profit', active: 'profitActive', show: (me) => can(me, 'finance.viewSummary') },
+  { to: '/app', label: 'Today', icon: 'home', active: 'homeActive', end: true },
+  { to: '/app/pipeline', label: 'Pipeline', icon: 'pipeline', active: 'pipelineActive', group: 'Sell' },
+  { to: '/app/clients', label: 'Clients', icon: 'clients', active: 'clientsActive', group: 'Sell' },
+  { to: '/app/projects', label: 'Projects', icon: 'projects', active: 'projectsActive', group: 'Deliver' },
+  { to: '/app/tasks', label: 'Tasks', icon: 'tasks', active: 'tasksActive', group: 'Deliver' },
+  { to: '/app/calendar', label: 'Calendar', icon: 'calendar', active: 'calendarActive', group: 'Deliver' },
+  { to: '/app/notes', label: 'Notes', icon: 'notes', active: 'notesActive', group: 'Studio' },
+  { to: '/app/profit', label: 'Profit', icon: 'profit', active: 'profitActive', group: 'Studio', show: (me) => can(me, 'finance.viewSummary') },
 ];
+// The phone tab bar keeps the four pages used most on the go.
+const TABS = ['/app', '/app/pipeline', '/app/calendar', '/app/tasks'];
 
 export function AppShell({ me }: { me: Me }) {
   return (
@@ -64,6 +70,7 @@ function Shell() {
   const location = useLocation();
   const main = useRef<HTMLElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   const onNotification = useCallback(
     (n: LiveNotification) => toast({ tone: 'info', message: n.title, action: n.link ? { label: 'Open', onClick: () => navigate(n.link!) } : undefined }),
@@ -85,12 +92,18 @@ function Shell() {
         if (ui.lume.open) ui.closeLume();
         else ui.openLume();
       }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [ui]);
 
   const nav = NAV.filter((n) => !n.show || n.show(me));
+  const tabs = [...TABS.map((t) => nav.find((n) => n.to === t)!).filter(Boolean), ...nav.filter((n) => !TABS.includes(n.to))];
+  const closePalette = useCallback(() => setPaletteOpen(false), []);
 
   return (
     <div className="app">
@@ -106,16 +119,24 @@ function Shell() {
           </span>
         </div>
         <WorkspaceSwitcher />
+        <button type="button" className="sidebar-search" onClick={() => setPaletteOpen(true)}>
+          <Icon name="search" size={16} />
+          <span>Search or jump to…</span>
+          <kbd className="kbd">⌘K</kbd>
+        </button>
         <nav className="nav">
-          {nav.map((n) => (
-            <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
-              {({ isActive }) => (
-                <>
-                  <Icon name={isActive ? n.active : n.icon} size={19} />
-                  {n.label}
-                </>
-              )}
-            </NavLink>
+          {nav.map((n, i) => (
+            <div key={n.to} className="nav-item">
+              {n.group && n.group !== nav[i - 1]?.group && <p className="nav-group">{n.group}</p>}
+              <NavLink to={n.to} end={n.end} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+                {({ isActive }) => (
+                  <>
+                    <Icon name={isActive ? n.active : n.icon} size={19} />
+                    {n.label}
+                  </>
+                )}
+              </NavLink>
+            </div>
           ))}
         </nav>
         <div className="sidebar-foot">
@@ -129,6 +150,12 @@ function Shell() {
       </aside>
 
       <div className="main-col">
+        <div className="ambient" aria-hidden="true">
+          <span className="ambient-blob is-1" />
+          <span className="ambient-blob is-2" />
+          <span className="ambient-blob is-3" />
+          <span className="ambient-grain" />
+        </div>
         <header className="topbar">
           <div className="topbar-brand">
             <BrandLogo size={32} />
@@ -163,7 +190,7 @@ function Shell() {
       </div>
 
       <nav className="tabbar" aria-label="Primary">
-        {nav.slice(0, 4).map((n) => (
+        {tabs.slice(0, 4).map((n) => (
           <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `tab ${isActive ? 'active' : ''}`}>
             {({ isActive }) => (
               <>
@@ -178,7 +205,7 @@ function Shell() {
           <span>More</span>
         </button>
         <Popover open={moreOpen} onClose={() => setMoreOpen(false)} className="more-sheet" label="More">
-          {nav.slice(4).map((n) => (
+          {tabs.slice(4).map((n) => (
             <NavLink key={n.to} to={n.to} className="more-link">
               <Icon name={n.icon} size={19} /> {n.label}
             </NavLink>
@@ -200,6 +227,7 @@ function Shell() {
       <ProfitEditor />
       <NoteEditor />
       <LumePanel />
+      <CommandPalette open={paletteOpen} onClose={closePalette} nav={nav} />
     </div>
   );
 }
